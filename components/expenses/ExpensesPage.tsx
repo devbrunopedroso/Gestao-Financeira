@@ -21,8 +21,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { Progress } from '@/components/ui/progress'
 import {
   Receipt, Plus, Pencil, Trash2, TrendingDown, CalendarClock, Zap,
-  RotateCcw, Clock, Send, CreditCard, Upload, X, Check, PiggyBank, Wallet,
+  RotateCcw, Clock, CreditCard, Upload, X, Check, PiggyBank, Wallet, FileText,
 } from 'lucide-react'
+import { useAccountPeriod, useSyncCompetence } from '@/hooks/useAccountPeriod'
 
 interface VariableExpense {
   id: string; amount: number; description: string | null; date: string
@@ -39,10 +40,38 @@ interface PiggyBankContribution {
 }
 interface Category { id: string; name: string; icon: string | null; isDefault?: boolean }
 
+// Identificacao da fatura processada, devolvida por /api/invoices/parse
+interface InvoiceInfo {
+  dueDate: string | null
+  month: number | null
+  year: number | null
+  label: string | null
+  totalAmount: number | null
+}
+
+/**
+ * Normaliza a parcela ("06 de 12", "Parcela 6/12", "6/12") para "6/12".
+ * Usado para nao tratar parcelas diferentes da mesma compra como duplicadas.
+ */
+const normalizeInstallment = (raw: string | null | undefined): string | null => {
+  if (!raw) return null
+  const m = raw.match(/(\d{1,2})\s*(?:de|\/)\s*(\d{1,3})/i)
+  if (!m) return null
+  return `${parseInt(m[1], 10)}/${parseInt(m[2], 10)}`
+}
+
 export function ExpensesPage() {
   const [selectedAccountId, setSelectedAccountId] = useState('')
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1)
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear())
+
+  // Dia de virada do mes da conta: alinha o periodo ao fechamento do cartao
+  const { monthStartDay } = useAccountPeriod(selectedAccountId)
+  useSyncCompetence(selectedAccountId, monthStartDay, (m, y) => {
+    setCurrentMonth(m)
+    setCurrentYear(y)
+  })
+
   const [variableExpenses, setVariableExpenses] = useState<VariableExpense[]>([])
   const [fixedExpenses, setFixedExpenses] = useState<FixedExpense[]>([])
   const [categories, setCategories] = useState<Category[]>([])
@@ -67,13 +96,6 @@ export function ExpensesPage() {
   const [saving, setSaving] = useState(false)
   const [continueAdding, setContinueAdding] = useState(false)
 
-  // Quick expense inline
-  const [quickAmount, setQuickAmount] = useState('')
-  const [quickDescription, setQuickDescription] = useState('')
-  const [quickCategoryId, setQuickCategoryId] = useState('')
-  const [quickSaving, setQuickSaving] = useState(false)
-  const [quickSuccess, setQuickSuccess] = useState(false)
-
   // Invoice import modal
   const [invoiceOpen, setInvoiceOpen] = useState(false)
   const [invoiceText, setInvoiceText] = useState('')
@@ -83,6 +105,8 @@ export function ExpensesPage() {
   const [invoiceSaving, setInvoiceSaving] = useState(false)
   const [invoiceParsing, setInvoiceParsing] = useState(false)
   const [invoiceBank, setInvoiceBank] = useState('')
+  const [invoiceInfo, setInvoiceInfo] = useState<InvoiceInfo | null>(null)
+  const [invoiceFileName, setInvoiceFileName] = useState('')
   const [cardholderFilter, setCardholderFilter] = useState('all')
 
   // Budget states
@@ -239,7 +263,10 @@ export function ExpensesPage() {
     return undefined
   }
 
-  // Check parsed items against existing expenses (same date + amount = duplicate)
+  // Check parsed items against existing expenses.
+  // Duplicado = mesma data + mesmo valor + MESMA parcela. Parcelas diferentes da
+  // mesma compra chegam com data e valor identicos em todas as faturas, entao
+  // ignorar a parcela marcaria a parcela nova como "ja lancado".
   const markDuplicates = async (items: typeof parsedItems): Promise<typeof parsedItems> => {
     if (!selectedAccountId || items.length === 0) return items
 
@@ -263,9 +290,17 @@ export function ExpensesPage() {
       }))
 
       return items.map(item => {
-        const isDuplicate = existing.some(exp =>
-          exp.date === item.date && Math.abs(exp.amount - item.amount) < 0.01
-        )
+        // A parcela do item importado pode vir no campo proprio ou embutida na descricao
+        const itemInstallment =
+          normalizeInstallment(item.installment) ?? normalizeInstallment(item.description)
+
+        const isDuplicate = existing.some(exp => {
+          if (exp.date !== item.date) return false
+          if (Math.abs(exp.amount - item.amount) >= 0.01) return false
+          // Lancamentos importados guardam a parcela na descricao: "NOME (06 de 12)"
+          return normalizeInstallment(exp.description) === itemInstallment
+        })
+
         return {
           ...item,
           duplicate: isDuplicate,
@@ -404,38 +439,6 @@ export function ExpensesPage() {
       console.error('Erro ao atualizar pagamentos:', error)
     } finally {
       setBulkPaying(false)
-    }
-  }
-
-  // Quick expense: inline save (today's date, no modal)
-  const handleQuickSave = async () => {
-    if (!quickAmount || Number(quickAmount) <= 0 || !selectedAccountId) return
-    setQuickSaving(true)
-    try {
-      const resolvedCategoryId = await resolveCategoryId(quickCategoryId)
-      const res = await fetch('/api/expenses/variable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: Number(quickAmount),
-          description: quickDescription || undefined,
-          date: new Date().toISOString().split('T')[0],
-          accountId: selectedAccountId,
-          categoryId: resolvedCategoryId || undefined,
-        }),
-      })
-      if (res.ok) {
-        setQuickAmount('')
-        setQuickDescription('')
-        setQuickCategoryId('')
-        setQuickSuccess(true)
-        setTimeout(() => setQuickSuccess(false), 2000)
-        fetchAll()
-      }
-    } catch (error) {
-      console.error('Erro ao salvar:', error)
-    } finally {
-      setQuickSaving(false)
     }
   }
 
@@ -602,6 +605,8 @@ export function ExpensesPage() {
 
     const fileName = file.name.toLowerCase()
 
+    setInvoiceFileName(file.name)
+
     if (fileName.endsWith('.pdf')) {
       // PDF: send to server API for parsing
       setInvoiceParsing(true)
@@ -612,6 +617,7 @@ export function ExpensesPage() {
         if (res.ok) {
           const data = await res.json()
           setInvoiceBank(data.bank || '')
+          setInvoiceInfo(data.invoice || null)
           const items = (data.transactions || [])
             .filter((t: any) => t.amount > 0)
             .map((t: any) => ({
@@ -666,6 +672,11 @@ export function ExpensesPage() {
     setParsedItems(prev => prev.filter((_, i) => i !== index))
   }
 
+  // Somatorio dos lancamentos lidos, para conferir com o total impresso na fatura
+  const parsedTotal = parsedItems.reduce((a, b) => a + b.amount, 0)
+  const totalsMatch = invoiceInfo?.totalAmount != null
+    && Math.abs(invoiceInfo.totalAmount - parsedTotal) < 0.01
+
   // Get unique cardholders for filter
   const cardholders = Array.from(new Set(parsedItems.map(i => i.cardholder).filter(Boolean)))
 
@@ -716,6 +727,8 @@ export function ExpensesPage() {
       setInvoiceOpen(false)
       setInvoiceText('')
       setParsedItems([])
+      setInvoiceInfo(null)
+      setInvoiceFileName('')
       fetchAll()
     }
   }
@@ -737,17 +750,6 @@ export function ExpensesPage() {
     .sort((a, b) => Number(isExpensePaid(a)) - Number(isExpensePaid(b)))
 
   // Get unique recent expenses for quick re-launch (last 5 unique descriptions)
-  const recentExpenses = variableExpenses
-    .filter(e => e.description)
-    .reduce((acc, e) => {
-      const key = `${e.description}-${e.amount}-${e.category?.id || ''}`
-      if (!acc.find(a => `${a.description}-${a.amount}-${a.category?.id || ''}` === key)) {
-        acc.push(e)
-      }
-      return acc
-    }, [] as VariableExpense[])
-    .slice(0, 6)
-
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Header */}
@@ -760,7 +762,7 @@ export function ExpensesPage() {
           <p className="text-sm text-muted-foreground mt-1">Gerencie suas despesas fixas e variaveis</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => { setInvoiceText(''); setParsedItems([]); setInvoiceBank(''); setInvoiceOpen(true) }} size="sm" variant="outline" className="gap-1">
+          <Button onClick={() => { setInvoiceText(''); setParsedItems([]); setInvoiceBank(''); setInvoiceInfo(null); setInvoiceFileName(''); setInvoiceOpen(true) }} size="sm" variant="outline" className="gap-1">
             <CreditCard className="h-4 w-4" /> Importar Fatura
           </Button>
           <Button onClick={() => openCreateModal('fixed')} size="sm" variant="outline" className="gap-1">
@@ -775,103 +777,11 @@ export function ExpensesPage() {
       {/* Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <AccountSelector value={selectedAccountId} onChange={setSelectedAccountId} />
-        <MonthNavigator month={currentMonth} year={currentYear} onMonthChange={(m, y) => { setCurrentMonth(m); setCurrentYear(y) }} />
+        <MonthNavigator month={currentMonth} year={currentYear} onMonthChange={(m, y) => { setCurrentMonth(m); setCurrentYear(y) }} monthStartDay={monthStartDay} />
       </div>
 
       {selectedAccountId && (
         <>
-          {/* Quick Expense Entry - inline fast form */}
-          <Card className="border-dashed border-destructive/30">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm sm:text-base flex items-center gap-2">
-                <Zap className="h-4 w-4 text-destructive" />
-                Lancamento Rapido
-                {quickSuccess && (
-                  <Badge variant="success" className="text-xs animate-in fade-in">Salvo!</Badge>
-                )}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="Valor"
-                  value={quickAmount}
-                  onChange={(e) => setQuickAmount(e.target.value)}
-                  className="sm:w-32"
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleQuickSave() }}
-                />
-                <Input
-                  placeholder="Descricao (ex: Uber, Mercado...)"
-                  value={quickDescription}
-                  onChange={(e) => setQuickDescription(e.target.value)}
-                  className="sm:flex-1"
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleQuickSave() }}
-                />
-                <NativeSelect
-                  value={quickCategoryId}
-                  onChange={(e) => setQuickCategoryId(e.target.value)}
-                  className="sm:w-40"
-                >
-                  <option value="">Categoria</option>
-                  {categories.filter(c => !c.isDefault).length > 0 && (
-                    <optgroup label="Personalizadas">
-                      {categories.filter(c => !c.isDefault).map(cat => (
-                        <option key={cat.id} value={cat.id}>{cat.icon} {cat.name}</option>
-                      ))}
-                    </optgroup>
-                  )}
-                  <optgroup label="Padrao">
-                    {categories.filter(c => c.isDefault).map(cat => (
-                      <option key={cat.id} value={cat.id}>{cat.icon} {cat.name}</option>
-                    ))}
-                  </optgroup>
-                </NativeSelect>
-                <Button
-                  onClick={handleQuickSave}
-                  disabled={quickSaving || !quickAmount}
-                  variant="destructive"
-                  size="sm"
-                  className="gap-1 shrink-0"
-                >
-                  {quickSaving ? (
-                    <Clock className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" />
-                  )}
-                  <span className="sm:inline hidden">Lancar</span>
-                </Button>
-              </div>
-
-              {/* Quick re-launch buttons from recent expenses */}
-              {recentExpenses.length > 0 && (
-                <div className="mt-3 pt-3 border-t">
-                  <p className="text-xs text-muted-foreground mb-2 flex items-center gap-1">
-                    <RotateCcw className="h-3 w-3" />
-                    Relancar despesas recentes:
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {recentExpenses.map(expense => (
-                      <Button
-                        key={expense.id}
-                        variant="outline"
-                        size="sm"
-                        className="text-xs h-7 gap-1"
-                        onClick={() => relaunExpense(expense)}
-                      >
-                        {expense.category?.icon && <span>{expense.category.icon}</span>}
-                        {expense.description}
-                        <span className="text-muted-foreground">{formatCurrency(expense.amount)}</span>
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
           {/* Summary */}
           {loading ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1308,12 +1218,50 @@ export function ExpensesPage() {
             </div>
           ) : (
             <div className="space-y-4 py-2">
+              {/* Identificacao da fatura processada */}
+              <div className="rounded-lg border bg-muted/40 p-3 space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <FileText className="h-4 w-4 text-primary shrink-0" />
+                  <span className="text-sm font-semibold">
+                    Fatura {invoiceBank || 'importada'}
+                    {invoiceInfo?.label ? ` - ${invoiceInfo.label}` : ''}
+                  </span>
+                  {invoiceInfo?.dueDate && (
+                    <Badge variant="outline" className="text-[10px]">
+                      Venc. {invoiceInfo.dueDate.split('-').reverse().join('/')}
+                    </Badge>
+                  )}
+                  {invoiceFileName && (
+                    <Badge variant="secondary" className="text-[10px] max-w-[220px] truncate">
+                      {invoiceFileName}
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 flex-wrap text-xs text-muted-foreground">
+                  <span>{parsedItems.length} lancamento{parsedItems.length > 1 ? 's' : ''} lido{parsedItems.length > 1 ? 's' : ''}</span>
+                  <span>Somatorio: <strong className="text-foreground">{formatCurrency(parsedTotal)}</strong></span>
+                  {invoiceInfo?.totalAmount != null && (
+                    <span>
+                      Total da fatura: <strong className="text-foreground">{formatCurrency(invoiceInfo.totalAmount)}</strong>
+                    </span>
+                  )}
+                  {invoiceInfo?.totalAmount != null && (
+                    totalsMatch ? (
+                      <Badge variant="success" className="text-[10px] gap-1">
+                        <Check className="h-3 w-3" /> Confere com a fatura
+                      </Badge>
+                    ) : (
+                      <Badge variant="warning" className="text-[10px]">
+                        Diferenca de {formatCurrency(Math.abs(invoiceInfo.totalAmount - parsedTotal))} (pagamentos/estornos nao entram)
+                      </Badge>
+                    )
+                  )}
+                </div>
+              </div>
+
               {/* Stats + filters */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {invoiceBank && (
-                    <Badge variant="outline" className="text-xs">{invoiceBank}</Badge>
-                  )}
                   <p className="text-sm font-medium">
                     {parsedItems.filter(i => i.selected).length} de {parsedItems.length} itens selecionados
                   </p>
@@ -1342,7 +1290,7 @@ export function ExpensesPage() {
                   <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setParsedItems(prev => prev.map(i => ({ ...i, selected: false })))}>
                     Limpar selecao
                   </Button>
-                  <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setInvoiceText(''); setParsedItems([]); setInvoiceBank('') }}>
+                  <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setInvoiceText(''); setParsedItems([]); setInvoiceBank(''); setInvoiceInfo(null); setInvoiceFileName('') }}>
                     Voltar
                   </Button>
                 </div>

@@ -4,6 +4,8 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { variableExpenseSchema } from '@/lib/validations'
 import { canEdit } from '@/lib/permissions'
+import { getMonthRange } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/expenses/variable
@@ -60,8 +62,11 @@ export async function GET(request: NextRequest) {
     } else if (month && year) {
       const monthNum = parseInt(month)
       const yearNum = parseInt(year)
-      const startDate = new Date(yearNum, monthNum - 1, 1)
-      const endDate = new Date(yearNum, monthNum, 0, 23, 59, 59, 999)
+      const { startDate, endDate } = getMonthRange(
+        yearNum,
+        monthNum,
+        await getMonthStartDay(accountId)
+      )
 
       where.date = {
         gte: startDate,

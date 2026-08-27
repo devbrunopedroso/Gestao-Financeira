@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getMonthRange, isDateInRange } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/financial-health
@@ -70,7 +71,7 @@ export async function GET(request: NextRequest) {
       extraIncomes.reduce((sum, inc) => sum + Number(inc.amount), 0)
 
     // Buscar despesas fixas ativas no mês
-    const { startDate, endDate } = getMonthRange(yearNum, monthNum)
+    const { startDate, endDate } = getMonthRange(yearNum, monthNum, await getMonthStartDay(accountId))
     const fixedExpenses = await prisma.fixedExpense.findMany({
       where: { accountId },
     })

@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getMonthRange, getActivePiggyBankContributions } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/expenses/fixed/monthly-impact
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
     })
 
     // Filtrar despesas que estão ativas no mês específico
-    const { startDate, endDate } = getMonthRange(yearNum, monthNum)
+    const { startDate, endDate } = getMonthRange(yearNum, monthNum, await getMonthStartDay(accountId))
     
     const activeExpenses = fixedExpenses.filter((expense) => {
       const expenseStart = new Date(expense.startDate)

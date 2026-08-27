@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getMonthRange } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/expenses/fixed/reminders
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: 'Acesso negado' }, { status: 403 })
     }
 
-    const { startDate, endDate } = getMonthRange(year, month)
+    const { startDate, endDate } = getMonthRange(year, month, await getMonthStartDay(accountId))
 
     // Buscar despesas fixas ativas no mes com dueDay definido
     const fixedExpenses = await prisma.fixedExpense.findMany({

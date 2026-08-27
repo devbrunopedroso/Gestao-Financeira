@@ -1,6 +1,7 @@
 'use client'
 
 import { MONTHS } from '@/lib/constants'
+import { getCompetence, getMonthRange } from '@/lib/helpers'
 import { Button } from '@/components/ui/button'
 import { ChevronLeft, ChevronRight, CalendarDays } from 'lucide-react'
 
@@ -8,9 +9,11 @@ interface MonthNavigatorProps {
   month: number
   year: number
   onMonthChange: (month: number, year: number) => void
+  /** Dia de virada do mês da conta (1 = mês de calendário) */
+  monthStartDay?: number
 }
 
-export function MonthNavigator({ month, year, onMonthChange }: MonthNavigatorProps) {
+export function MonthNavigator({ month, year, onMonthChange, monthStartDay = 1 }: MonthNavigatorProps) {
   const goToPreviousMonth = () => {
     if (month === 1) {
       onMonthChange(12, year - 1)
@@ -28,13 +31,21 @@ export function MonthNavigator({ month, year, onMonthChange }: MonthNavigatorPro
   }
 
   const goToCurrentMonth = () => {
-    const now = new Date()
-    onMonthChange(now.getMonth() + 1, now.getFullYear())
+    const current = getCompetence(new Date(), monthStartDay)
+    onMonthChange(current.month, current.year)
   }
 
   const isCurrentMonth = () => {
-    const now = new Date()
-    return month === now.getMonth() + 1 && year === now.getFullYear()
+    const current = getCompetence(new Date(), monthStartDay)
+    return month === current.month && year === current.year
+  }
+
+  // Com virada diferente do dia 1, o nome do mês sozinho não diz o período coberto
+  const periodLabel = () => {
+    if (monthStartDay <= 1) return null
+    const { startDate, endDate } = getMonthRange(year, month, monthStartDay)
+    const fmt = (d: Date) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+    return `${fmt(startDate)} a ${fmt(endDate)}`
   }
 
   return (
@@ -46,6 +57,9 @@ export function MonthNavigator({ month, year, onMonthChange }: MonthNavigatorPro
         <h2 className="text-sm sm:text-lg font-semibold">
           {MONTHS[month - 1]} {year}
         </h2>
+        {periodLabel() && (
+          <p className="text-[10px] sm:text-xs text-muted-foreground leading-tight">{periodLabel()}</p>
+        )}
       </div>
       <Button variant="outline" size="icon" onClick={goToNextMonth} className="h-8 w-8 sm:h-9 sm:w-9">
         <ChevronRight className="h-4 w-4" />

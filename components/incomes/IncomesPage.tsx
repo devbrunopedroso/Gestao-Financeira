@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { formatCurrency } from '@/lib/helpers'
 import { TrendingUp, Plus, Pencil, Trash2, Banknote, Gift } from 'lucide-react'
+import { useAccountPeriod, useSyncCompetence } from '@/hooks/useAccountPeriod'
 
 interface FixedIncome {
   id: string; amount: number; description: string | null
@@ -28,6 +29,14 @@ export function IncomesPage() {
   const [selectedAccountId, setSelectedAccountId] = useState('')
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1)
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear())
+
+  // Dia de virada do mes da conta: alinha o periodo ao fechamento do cartao
+  const { monthStartDay } = useAccountPeriod(selectedAccountId)
+  useSyncCompetence(selectedAccountId, monthStartDay, (m, y) => {
+    setCurrentMonth(m)
+    setCurrentYear(y)
+  })
+
   const [fixedIncomes, setFixedIncomes] = useState<FixedIncome[]>([])
   const [extraIncomes, setExtraIncomes] = useState<ExtraIncome[]>([])
   const [summary, setSummary] = useState<any>(null)
@@ -154,7 +163,7 @@ export function IncomesPage() {
       {/* Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <AccountSelector value={selectedAccountId} onChange={setSelectedAccountId} />
-        <MonthNavigator month={currentMonth} year={currentYear} onMonthChange={(m, y) => { setCurrentMonth(m); setCurrentYear(y) }} />
+        <MonthNavigator month={currentMonth} year={currentYear} onMonthChange={(m, y) => { setCurrentMonth(m); setCurrentYear(y) }} monthStartDay={monthStartDay} />
       </div>
 
       {selectedAccountId && (

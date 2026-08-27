@@ -42,13 +42,59 @@ export function monthsBetween(startDate: Date, endDate: Date): number {
   return Math.max(0, months)
 }
 
+/** Dia de virada válido: 1 a 28 (28 evita buracos em fevereiro) */
+export function normalizeMonthStartDay(day: number | null | undefined): number {
+  const parsed = Number(day)
+  if (!Number.isFinite(parsed)) return 1
+  return Math.min(28, Math.max(1, Math.trunc(parsed)))
+}
+
 /**
- * Obtém o primeiro e último dia do mês
+ * Intervalo de uma competência (mês financeiro).
+ *
+ * Com `startDay = 1` é o mês de calendário. Com `startDay > 1` o período é
+ * deslocado para acompanhar o fechamento do cartão e recebe o nome do mês em
+ * que TERMINA - ex.: com startDay 20, "março/2026" vai de 20/02 a 19/03, que é
+ * a fatura paga em março.
  */
-export function getMonthRange(year: number, month: number) {
-  const startDate = new Date(year, month - 1, 1)
-  const endDate = new Date(year, month, 0, 23, 59, 59, 999)
-  return { startDate, endDate }
+export function getMonthRange(year: number, month: number, startDay: number = 1) {
+  const day = normalizeMonthStartDay(startDay)
+
+  if (day === 1) {
+    return {
+      startDate: new Date(year, month - 1, 1),
+      endDate: new Date(year, month, 0, 23, 59, 59, 999),
+    }
+  }
+
+  // Começa no dia `day` do mês anterior e termina na véspera do dia `day` deste mês
+  return {
+    startDate: new Date(year, month - 2, day),
+    endDate: new Date(year, month - 1, day, 0, 0, 0, -1),
+  }
+}
+
+/**
+ * Competência a que uma data pertence, dado o dia de virada.
+ * Inverso de getMonthRange.
+ */
+export function getCompetence(date: Date, startDay: number = 1) {
+  const day = normalizeMonthStartDay(startDay)
+  let month = date.getMonth() + 1
+  let year = date.getFullYear()
+
+  // A partir do dia de virada a data já pertence à competência seguinte.
+  // Avança mês/ano na mão: Date.setMonth transborda quando o dia não existe
+  // no mês seguinte (29/01 -> 01/03).
+  if (day > 1 && date.getDate() >= day) {
+    month += 1
+    if (month > 12) {
+      month = 1
+      year += 1
+    }
+  }
+
+  return { month, year }
 }
 
 /**

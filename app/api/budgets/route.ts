@@ -4,6 +4,8 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { categoryBudgetSchema } from '@/lib/validations'
 import { canEdit } from '@/lib/permissions'
+import { getMonthRange } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/budgets
@@ -43,8 +45,7 @@ export async function GET(request: NextRequest) {
     })
 
     // Buscar gastos reais do mês por categoria (variáveis + fixas)
-    const startDate = new Date(year, month - 1, 1)
-    const endDate = new Date(year, month, 0, 23, 59, 59, 999)
+    const { startDate, endDate } = getMonthRange(year, month, await getMonthStartDay(accountId))
 
     const [variableByCategory, fixedExpenses] = await Promise.all([
       prisma.variableExpense.groupBy({

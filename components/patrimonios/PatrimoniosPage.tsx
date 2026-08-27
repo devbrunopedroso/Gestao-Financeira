@@ -44,6 +44,10 @@ const CATEGORY_LABELS: Record<string, { label: string; icon: typeof Home; color:
   OUTRO: { label: 'Outro', icon: Package, color: 'bg-gray-100 text-gray-700' },
 }
 
+const MONTH_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+
+const competenceLabel = (month: number, year: number) => `${MONTH_SHORT[month - 1]}/${year}`
+
 const CATEGORY_COLORS: Record<string, string> = {
   IMOVEL: '#3B82F6',
   VEICULO: '#22C55E',
@@ -74,6 +78,13 @@ const IDEAL_ALLOCATION: Record<string, { label: string; pct: number; desc: strin
   OUTRO: { label: 'Outros', pct: 0, desc: 'Outros bens e ativos diversos' },
 }
 
+interface AssetSnapshot {
+  month: number
+  year: number
+  value: number
+  recordedAt?: string
+}
+
 interface AssetItem {
   id: string
   name: string
@@ -83,6 +94,12 @@ interface AssetItem {
   category: string
   yieldRate: number | null
   endDate: string | null
+  /** Valor que o patrimonio vale hoje (quitado = estimado, em andamento = aportado) */
+  currentValue?: number
+  /** Lancamento do mes corrente, se ja registrado */
+  snapshot?: AssetSnapshot | null
+  /** Snapshots mensais, mais recentes primeiro */
+  valueHistory?: AssetSnapshot[]
   piggyBank: {
     id: string
     targetAmount: number
@@ -165,6 +182,13 @@ export function PatrimoniosPage() {
   const [assets, setAssets] = useState<AssetItem[]>([])
   const [loading, setLoading] = useState(true)
   const [expandedProjections, setExpandedProjections] = useState<Set<string>>(new Set())
+  const [snapshotSaving, setSnapshotSaving] = useState<string | null>(null)
+
+  // Competencia corrente: define o mes que aparece "em verdinho" quando lancado
+  const now = new Date()
+  const currentMonth = now.getMonth() + 1
+  const currentYear = now.getFullYear()
+  const currentLabel = competenceLabel(currentMonth, currentYear)
   const { hideValues, toggleHideValues } = useHideValues(selectedAccountId)
 
   const mask = (value: number) => hideValues ? '••••••' : formatCurrency(value)
@@ -208,6 +232,70 @@ export function PatrimoniosPage() {
   }, [selectedAccountId])
 
   useEffect(() => { fetchAssets() }, [fetchAssets])
+
+  /**
+   * Lanca (ou desfaz) o valor do patrimonio na competencia corrente direto da
+   * aba de patrimonios, sem passar pelo modal de edicao.
+   */
+  const toggleSnapshot = async (asset: AssetItem) => {
+    setSnapshotSaving(asset.id)
+    try {
+      const res = asset.snapshot
+        ? await fetch(`/api/assets/${asset.id}/snapshot?month=${currentMonth}&year=${currentYear}`, {
+            method: 'DELETE',
+          })
+        : await fetch(`/api/assets/${asset.id}/snapshot`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ month: currentMonth, year: currentYear }),
+          })
+      if (res.ok) await fetchAssets()
+    } catch (error) {
+      console.error('Erro ao lancar valor do patrimonio:', error)
+    } finally {
+      setSnapshotSaving(null)
+    }
+  }
+
+  /** Linha de lancamento mensal exibida no rodape de cada card */
+  const renderSnapshotRow = (asset: AssetItem) => {
+    const snapshot = asset.snapshot
+    const busy = snapshotSaving === asset.id
+    const value = asset.currentValue ?? (asset.status === 'QUITADO'
+      ? asset.estimatedValue
+      : asset.piggyBank?.currentAmount ?? 0)
+
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-md border border-dashed px-2 py-1.5">
+        <div className="min-w-0">
+          {snapshot ? (
+            <p className="text-xs font-medium text-success flex items-center gap-1">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              Lancado em {currentLabel}
+              <span className="text-muted-foreground font-normal">- {mask(snapshot.value)}</span>
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground truncate">
+              Sem lancamento em {currentLabel}
+            </p>
+          )}
+        </div>
+        <Button
+          size="sm"
+          variant={snapshot ? 'ghost' : 'outline'}
+          disabled={busy}
+          onClick={() => toggleSnapshot(asset)}
+          title={snapshot
+            ? `Desfazer o lancamento de ${currentLabel}`
+            : `Registrar ${formatCurrency(value)} em ${currentLabel}`}
+          className={`h-7 shrink-0 gap-1 text-xs ${snapshot ? 'text-muted-foreground' : 'border-success/50 text-success hover:text-success'}`}
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          {busy ? '...' : snapshot ? 'Desfazer' : 'Lancar'}
+        </Button>
+      </div>
+    )
+  }
 
   // Fetch taxas do mercado (BCB) uma vez
   useEffect(() => {
@@ -342,6 +430,45 @@ export function PatrimoniosPage() {
 
   const getAssetValue = (a: AssetItem) =>
     a.status === 'QUITADO' ? a.estimatedValue : (a.piggyBank?.currentAmount ?? 0)
+
+  /**
+   * Evolucao real do patrimonio a partir dos snapshots mensais.
+   * Para cada competencia usa o snapshot do mes ou, na falta dele, o ultimo
+   * valor conhecido do ativo - isto e, o patrimonio que estava na epoca.
+   */
+  const evolutionData = useMemo(() => {
+    const withHistory = assets.filter(a => (a.valueHistory?.length ?? 0) > 0)
+    if (withHistory.length === 0) return []
+
+    const points: Array<{ label: string; total: number }> = []
+
+    for (let back = 11; back >= 0; back--) {
+      const ref = new Date(currentYear, currentMonth - 1 - back, 1)
+      const month = ref.getMonth() + 1
+      const year = ref.getFullYear()
+      const target = year * 12 + month
+
+      let total = 0
+      let hasData = false
+
+      for (const asset of withHistory) {
+        let best: { key: number; value: number } | null = null
+        for (const h of asset.valueHistory!) {
+          const key = h.year * 12 + h.month
+          if (key > target) continue
+          if (!best || key > best.key) best = { key, value: h.value }
+        }
+        if (best) {
+          total += best.value
+          hasData = true
+        }
+      }
+
+      if (hasData) points.push({ label: competenceLabel(month, year), total })
+    }
+
+    return points
+  }, [assets, currentMonth, currentYear])
 
   const categoryDistribution = useMemo(() => {
     const totals: Record<string, number> = {}
@@ -588,6 +715,7 @@ export function PatrimoniosPage() {
                           )}
                           {renderProjection(asset)}
                           <Separator />
+                          {renderSnapshotRow(asset)}
                           <Button
                             size="sm"
                             variant="outline"
@@ -653,6 +781,8 @@ export function PatrimoniosPage() {
                             <p className="font-semibold text-lg">{mask(asset.estimatedValue)}</p>
                           </div>
                           {renderProjection(asset)}
+                          <Separator />
+                          {renderSnapshotRow(asset)}
                         </CardContent>
                       </Card>
                     )
@@ -676,6 +806,50 @@ export function PatrimoniosPage() {
                   <StatCard key={key} title={cat.label} value={total} icon={cat.icon} variant="default" hidden={hideValues} />
                 ))}
             </div>
+
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+                  <TrendingUp className="h-5 w-5 text-primary" />
+                  Evolucao do Patrimonio
+                </CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  Historico real dos valores lancados mes a mes. Editar um patrimonio hoje
+                  nao altera os meses ja lancados.
+                </p>
+              </CardHeader>
+              <CardContent>
+                {evolutionData.length < 2 ? (
+                  <div className="text-center py-8">
+                    <BarChart3 className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
+                    <p className="text-sm text-muted-foreground">
+                      Lance o valor dos seus patrimonios ao menos dois meses para ver a evolucao.
+                    </p>
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={260}>
+                    <LineChart data={evolutionData}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                      <YAxis
+                        tickFormatter={(v) => {
+                          if (v >= 1000000) return `${(v / 1000000).toFixed(1)}M`
+                          if (v >= 1000) return `${(v / 1000).toFixed(0)}k`
+                          return String(v)
+                        }}
+                        width={50}
+                        tick={{ fontSize: 11 }}
+                      />
+                      <Tooltip formatter={(value: unknown) => mask(Number(value))} />
+                      <Line
+                        type="monotone" dataKey="total" stroke="#0EA5E9"
+                        strokeWidth={2} dot={{ r: 3 }} name="Patrimonio"
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                )}
+              </CardContent>
+            </Card>
 
             <Card>
               <CardHeader className="pb-3">

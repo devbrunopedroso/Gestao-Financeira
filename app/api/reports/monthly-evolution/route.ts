@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { getMonthRange, getActivePiggyBankContributions } from '@/lib/helpers'
+import { getCompetence, getMonthRange, getActivePiggyBankContributions } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/reports/monthly-evolution
@@ -48,6 +49,8 @@ export async function GET(request: NextRequest) {
       )
     }
 
+    const startDay = await getMonthStartDay(accountId)
+
     // Definir período padrão (últimos 12 meses se não especificado)
     const now = new Date()
     let startDate: Date
@@ -56,11 +59,13 @@ export async function GET(request: NextRequest) {
     if (startMonth && startYear && endMonth && endYear) {
       const { startDate: sd } = getMonthRange(
         parseInt(startYear),
-        parseInt(startMonth)
+        parseInt(startMonth),
+        startDay
       )
       const { endDate: ed } = getMonthRange(
         parseInt(endYear),
-        parseInt(endMonth)
+        parseInt(endMonth),
+        startDay
       )
       startDate = sd
       endDate = ed
@@ -152,7 +157,8 @@ export async function GET(request: NextRequest) {
       const [year, month] = key.split('-').map(Number)
       const { startDate: monthStart, endDate: monthEnd } = getMonthRange(
         year,
-        month
+        month,
+        startDay
       )
 
       fixedExpenses.forEach((expense) => {
@@ -166,11 +172,10 @@ export async function GET(request: NextRequest) {
       })
     })
 
-    // Adicionar despesas variáveis
+    // Adicionar despesas variáveis (na competência da conta, que pode não
+    // começar no dia 1 do mês)
     variableExpenses.forEach((expense) => {
-      const expenseDate = new Date(expense.date)
-      const month = expenseDate.getMonth() + 1
-      const year = expenseDate.getFullYear()
+      const { month, year } = getCompetence(new Date(expense.date), startDay)
       const key = `${year}-${month.toString().padStart(2, '0')}`
 
       if (monthlyData[key]) {
@@ -182,7 +187,7 @@ export async function GET(request: NextRequest) {
     // Adicionar contribuições de caixinhas/patrimônios
     Object.keys(monthlyData).forEach((key) => {
       const [year, month] = key.split('-').map(Number)
-      const { startDate: monthStart, endDate: monthEnd } = getMonthRange(year, month)
+      const { startDate: monthStart, endDate: monthEnd } = getMonthRange(year, month, startDay)
 
       const activePBs = getActivePiggyBankContributions(piggyBanks, monthStart, monthEnd, month, year)
       const pbTotal = activePBs.reduce((sum, pb) => sum + Number(pb.monthlyContribution), 0)

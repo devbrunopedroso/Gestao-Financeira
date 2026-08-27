@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { canEdit } from '@/lib/permissions'
+import { currentAssetValue, recordAssetSnapshot } from '@/lib/asset-history'
 
 /**
  * GET /api/assets/[id]
@@ -93,6 +94,23 @@ export async function GET(
 }
 
 /**
+ * Toda edição regrava o valor da competência corrente. Assim o histórico guarda
+ * o patrimônio que valia em cada mês e uma reavaliação de hoje não reescreve
+ * os relatórios dos meses anteriores.
+ */
+async function snapshotCurrentMonth(
+  asset: { id: string; status: string; estimatedValue: unknown; piggyBank?: { currentAmount: unknown } | null }
+) {
+  const now = new Date()
+  await recordAssetSnapshot(
+    asset.id,
+    now.getMonth() + 1,
+    now.getFullYear(),
+    currentAssetValue(asset)
+  )
+}
+
+/**
  * PUT /api/assets/[id]
  * Edita um patrimônio
  */
@@ -177,6 +195,8 @@ export async function PUT(
         include: { piggyBank: true },
       })
 
+      await snapshotCurrentMonth(updated)
+
       return NextResponse.json({
         ...updated,
         estimatedValue: Number(updated.estimatedValue),
@@ -226,6 +246,8 @@ export async function PUT(
         },
       },
     })
+
+    await snapshotCurrentMonth(updated)
 
     return NextResponse.json({
       ...updated,

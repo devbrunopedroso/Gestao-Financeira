@@ -2,16 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { getActivePiggyBankContributions } from '@/lib/helpers'
+import { getMonthRange, getActivePiggyBankContributions } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
-function getMonthRange(year: number, month: number) {
-  const startDate = new Date(year, month - 1, 1)
-  const endDate = new Date(year, month, 0, 23, 59, 59, 999)
-  return { startDate, endDate }
-}
-
-async function getMonthData(accountId: string, month: number, year: number) {
-  const { startDate, endDate } = getMonthRange(year, month)
+async function getMonthData(accountId: string, month: number, year: number, startDay: number) {
+  const { startDate, endDate } = getMonthRange(year, month, startDay)
 
   // Receitas
   const [fixedIncomes, extraIncomes] = await Promise.all([
@@ -107,9 +102,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: 'Acesso negado' }, { status: 403 })
     }
 
+    const startDay = await getMonthStartDay(accountId)
+
     const [data1, data2] = await Promise.all([
-      getMonthData(accountId, month1, year1),
-      getMonthData(accountId, month2, year2),
+      getMonthData(accountId, month1, year1, startDay),
+      getMonthData(accountId, month2, year2, startDay),
     ])
 
     // Comparação por categoria

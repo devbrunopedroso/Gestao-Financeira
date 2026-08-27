@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getMonthRange, getActivePiggyBankContributions } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/reports/expenses-by-category
@@ -52,7 +53,7 @@ export async function GET(request: NextRequest) {
       // Filtrar por mês específico
       const monthNum = parseInt(month)
       const yearNum = parseInt(year)
-      const { startDate, endDate } = getMonthRange(yearNum, monthNum)
+      const { startDate, endDate } = getMonthRange(yearNum, monthNum, await getMonthStartDay(accountId))
 
       variableExpenses = await prisma.variableExpense.findMany({
         where: {
@@ -116,7 +117,7 @@ export async function GET(request: NextRequest) {
     if (month && year) {
       const monthNum = parseInt(month)
       const yearNum = parseInt(year)
-      const { startDate, endDate } = getMonthRange(yearNum, monthNum)
+      const { startDate, endDate } = getMonthRange(yearNum, monthNum, await getMonthStartDay(accountId))
 
       const fixedExpenses = await prisma.fixedExpense.findMany({
         where: { accountId },

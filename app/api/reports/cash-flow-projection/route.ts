@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { getActivePiggyBankContributions } from '@/lib/helpers'
+import { getCompetence, getMonthRange, getActivePiggyBankContributions } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 const MONTHS_LABELS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
 
@@ -44,10 +45,13 @@ export async function GET(request: NextRequest) {
 
     const totalFixedIncome = fixedIncomes.reduce((s, i) => s + Number(i.amount), 0)
 
-    // Média de despesas variáveis dos últimos 3 meses
-    const now = new Date()
-    const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, 1)
-    const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999)
+    const startDay = await getMonthStartDay(accountId)
+    // Competência corrente da conta (pode não começar no dia 1)
+    const current = getCompetence(new Date(), startDay)
+
+    // Média de despesas variáveis das 3 competências fechadas anteriores
+    const { startDate: threeMonthsAgo } = getMonthRange(current.year, current.month - 3, startDay)
+    const { endDate: lastMonthEnd } = getMonthRange(current.year, current.month - 1, startDay)
 
     const variableExpenses = await prisma.variableExpense.findMany({
       where: {
@@ -67,11 +71,10 @@ export async function GET(request: NextRequest) {
     let cumulativeBalance = 0
 
     for (let i = 1; i <= monthsAhead; i++) {
-      const projDate = new Date(now.getFullYear(), now.getMonth() + i, 1)
+      const projDate = new Date(current.year, current.month - 1 + i, 1)
       const projMonth = projDate.getMonth() + 1
       const projYear = projDate.getFullYear()
-      const startDate = new Date(projYear, projMonth - 1, 1)
-      const endDate = new Date(projYear, projMonth, 0, 23, 59, 59, 999)
+      const { startDate, endDate } = getMonthRange(projYear, projMonth, startDay)
 
       // Despesas fixas ativas neste mês
       const activeFixed = fixedExpenses.filter(e => {

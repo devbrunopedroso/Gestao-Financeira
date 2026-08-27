@@ -76,10 +76,13 @@ model VerificationToken {
 
 // Conta Financeira
 model FinancialAccount {
-  id        String   @id @default(cuid())
-  name      String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String   @id @default(cuid())
+  name          String
+  // Dia em que o mês financeiro vira (1-28). Permite alinhar o mês ao
+  // ciclo de fechamento do cartão em vez do dia 1 do calendário.
+  monthStartDay Int      @default(1)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   // Relacionamentos
   creatorId        String
@@ -179,15 +182,15 @@ model FixedExpense {
   description String
   startDate   DateTime
   endDate     DateTime? // null = sem prazo
-  dueDay      Int?      // dia do vencimento (1-31)
+  dueDay      Int? // dia do vencimento (1-31)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   // Relacionamentos
   accountId  String
-  account    FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account    FinancialAccount      @relation(fields: [accountId], references: [id], onDelete: Cascade)
   categoryId String?
-  category   Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  category   Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   payments   FixedExpensePayment[]
 
   @@map("fixed_expenses")
@@ -195,10 +198,10 @@ model FixedExpense {
 
 // Pagamento mensal de despesa fixa (marcar como pago)
 model FixedExpensePayment {
-  id             String   @id @default(cuid())
-  month          Int
-  year           Int
-  paidAt         DateTime @default(now())
+  id     String   @id @default(cuid())
+  month  Int
+  year   Int
+  paidAt DateTime @default(now())
 
   fixedExpenseId String
   fixedExpense   FixedExpense @relation(fields: [fixedExpenseId], references: [id], onDelete: Cascade)
@@ -269,45 +272,67 @@ enum AssetStatus {
 
 // Patrimônio
 model Asset {
-  id              String        @id @default(cuid())
-  name            String
-  description     String?
-  estimatedValue  Decimal       @db.Decimal(10, 2)
-  status          AssetStatus   @default(EM_ANDAMENTO)
-  category        AssetCategory @default(OUTRO)
-  yieldRate       Decimal?      @db.Decimal(5, 2) // rendimento anual em % (ex: 12.00 = 12% a.a.)
-  endDate         DateTime?                       // data final para projeção
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id             String        @id @default(cuid())
+  name           String
+  description    String?
+  estimatedValue Decimal       @db.Decimal(10, 2)
+  status         AssetStatus   @default(EM_ANDAMENTO)
+  category       AssetCategory @default(OUTRO)
+  yieldRate      Decimal?      @db.Decimal(5, 2) // rendimento anual em % (ex: 12.00 = 12% a.a.)
+  endDate        DateTime? // data final para projeção
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
   // Relacionamentos
-  accountId       String
-  account         FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  accountId String
+  account   FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   // Quando em andamento, vincula a uma caixinha para tracking de aportes
-  piggyBankId     String?       @unique
-  piggyBank       PiggyBank?    @relation(fields: [piggyBankId], references: [id], onDelete: SetNull)
+  piggyBankId String?    @unique
+  piggyBank   PiggyBank? @relation(fields: [piggyBankId], references: [id], onDelete: SetNull)
+
+  valueHistory AssetValueHistory[]
 
   @@map("assets")
 }
 
+// Snapshot mensal do valor de um patrimônio.
+// Sem isso, editar o valor de um ativo reescreveria o passado nos relatórios:
+// o histórico passa a guardar o patrimônio que valia em cada competência.
+model AssetValueHistory {
+  id        String   @id @default(cuid())
+  month     Int
+  year      Int
+  value     Decimal  @db.Decimal(10, 2)
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  assetId String
+  asset   Asset  @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, month, year])
+  @@index([assetId, year, month])
+  @@map("asset_value_history")
+}
+
 // Caixinha / Propósito
 model PiggyBank {
-  id            String    @id @default(cuid())
-  name          String
-  description   String?
-  targetAmount  Decimal   @db.Decimal(10, 2)
-  currentAmount Decimal   @default(0) @db.Decimal(10, 2)
-  startDate     DateTime  @default(now())
-  endDate              DateTime? // pode ser definido por meses ou data
-  months               Int? // duração em meses (alternativa ao endDate)
-  monthlyContribution  Decimal?  @db.Decimal(10, 2) // valor mensal que conta como despesa fixa
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  id                  String    @id @default(cuid())
+  name                String
+  description         String?
+  targetAmount        Decimal   @db.Decimal(10, 2)
+  currentAmount       Decimal   @default(0) @db.Decimal(10, 2)
+  startDate           DateTime  @default(now())
+  endDate             DateTime? // pode ser definido por meses ou data
+  months              Int? // duração em meses (alternativa ao endDate)
+  monthlyContribution Decimal?  @db.Decimal(10, 2) // valor mensal que conta como despesa fixa
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   // Relacionamentos
   accountId     String
-  account       FinancialAccount       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account       FinancialAccount        @relation(fields: [accountId], references: [id], onDelete: Cascade)
   transactions  PiggyBankTransaction[]
   sharedWith    PiggyBankShare[]
   skippedMonths PiggyBankSkippedMonth[]
@@ -358,10 +383,10 @@ model PiggyBankShare {
 
 // Meses pulados da caixinha (quando o usuario nao contribuiu naquele mes)
 model PiggyBankSkippedMonth {
-  id          String   @id @default(cuid())
-  month       Int
-  year        Int
-  createdAt   DateTime @default(now())
+  id        String   @id @default(cuid())
+  month     Int
+  year      Int
+  createdAt DateTime @default(now())
 
   // Relacionamentos
   piggyBankId String
@@ -373,12 +398,12 @@ model PiggyBankSkippedMonth {
 
 // Orçamento por Categoria
 model CategoryBudget {
-  id         String   @id @default(cuid())
-  amount     Decimal  @db.Decimal(10, 2)
-  month      Int
-  year       Int
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id        String   @id @default(cuid())
+  amount    Decimal  @db.Decimal(10, 2)
+  month     Int
+  year      Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // Relacionamentos
   categoryId String

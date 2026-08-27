@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { formatCurrency } from '@/lib/helpers'
 import { useRouter } from 'next/navigation'
-import { Plus, Users, Wallet, UserPlus, LogOut } from 'lucide-react'
+import { Plus, Users, Wallet, UserPlus, LogOut, CalendarCog } from 'lucide-react'
 
 interface Account {
   id: string
@@ -22,7 +22,23 @@ interface Account {
   creatorId: string
   createdAt: string
   myRole: string
+  /** Dia em que o mes financeiro vira (1 = mes de calendario) */
+  monthStartDay?: number
   members: Array<{ role: string; user: { id: string; name: string; email: string } }>
+}
+
+const MONTH_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+
+/** Exemplo do periodo coberto por uma competencia, dado o dia de virada */
+function describePeriod(startDay: number, month: number, year: number) {
+  if (startDay <= 1) {
+    const last = new Date(year, month, 0).getDate()
+    return `01/${String(month).padStart(2, '0')} a ${last}/${String(month).padStart(2, '0')}`
+  }
+  const start = new Date(year, month - 2, startDay)
+  const end = new Date(year, month - 1, startDay - 1)
+  const fmt = (d: Date) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+  return `${fmt(start)} a ${fmt(end)}`
 }
 
 export function AccountsList() {
@@ -47,6 +63,13 @@ export function AccountsList() {
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('VIEWER')
   const [inviting, setInviting] = useState(false)
+
+  // Settings modal (dia de virada do mes)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsAccount, setSettingsAccount] = useState<Account | null>(null)
+  const [settingsStartDay, setSettingsStartDay] = useState('1')
+  const [settingsSaving, setSettingsSaving] = useState(false)
+  const [settingsError, setSettingsError] = useState('')
 
   // Leave modal
   const [leaveOpen, setLeaveOpen] = useState(false)
@@ -114,6 +137,43 @@ export function AccountsList() {
     setInviteEmail('')
     setInviteRole('VIEWER')
     setInviteOpen(true)
+  }
+
+  const openSettings = (account: Account) => {
+    setSettingsAccount(account)
+    setSettingsStartDay(String(account.monthStartDay ?? 1))
+    setSettingsError('')
+    setSettingsOpen(true)
+  }
+
+  const handleSaveSettings = async () => {
+    if (!settingsAccount) return
+    const day = Number(settingsStartDay)
+    if (!Number.isInteger(day) || day < 1 || day > 28) {
+      setSettingsError('Informe um dia entre 1 e 28.')
+      return
+    }
+
+    setSettingsSaving(true)
+    setSettingsError('')
+    try {
+      const res = await fetch(`/api/accounts/${settingsAccount.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ monthStartDay: day }),
+      })
+      if (res.ok) {
+        setSettingsOpen(false)
+        fetchAccounts()
+      } else {
+        const err = await res.json().catch(() => ({}))
+        setSettingsError(err.message || 'Nao foi possivel salvar.')
+      }
+    } catch {
+      setSettingsError('Nao foi possivel salvar.')
+    } finally {
+      setSettingsSaving(false)
+    }
   }
 
   const openLeave = (account: Account) => {
@@ -198,9 +258,14 @@ export function AccountsList() {
                   <CardTitle className="text-lg">{account.name}</CardTitle>
                   <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                     {account.myRole === 'ADMIN' && (
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openInvite(account.id)}>
-                        <UserPlus className="h-4 w-4" />
-                      </Button>
+                      <>
+                        <Button variant="ghost" size="icon" className="h-8 w-8" title="Configuracoes da conta" onClick={() => openSettings(account)}>
+                          <CalendarCog className="h-4 w-4" />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-8 w-8" title="Convidar membro" onClick={() => openInvite(account.id)}>
+                          <UserPlus className="h-4 w-4" />
+                        </Button>
+                      </>
                     )}
                     {account.creatorId !== session?.user?.id && (
                       <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive" onClick={() => openLeave(account)}>
@@ -226,6 +291,12 @@ export function AccountsList() {
                       <Badge variant="outline" className="text-xs">+{account.members.length - 3}</Badge>
                     )}
                   </div>
+                  {(account.monthStartDay ?? 1) > 1 && (
+                    <Badge variant="outline" className="text-xs gap-1">
+                      <CalendarCog className="h-3 w-3" />
+                      Mes vira dia {account.monthStartDay}
+                    </Badge>
+                  )}
                   <p className="text-xs text-muted-foreground">
                     Criada em {new Date(account.createdAt).toLocaleDateString('pt-BR')}
                   </p>
@@ -235,6 +306,67 @@ export function AccountsList() {
           ))}
         </div>
       )}
+
+      {/* Settings Modal - dia inicial do mes */}
+      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Configuracoes de {settingsAccount?.name}</DialogTitle>
+            <DialogDescription>
+              Defina em que dia o mes financeiro vira, para alinhar os periodos ao
+              fechamento do seu cartao.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="monthStartDay">Dia inicial do mes</Label>
+              <Input
+                id="monthStartDay"
+                type="number"
+                min={1}
+                max={28}
+                value={settingsStartDay}
+                onChange={(e) => setSettingsStartDay(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Use 1 para o mes de calendario. Valores de 2 a 28 deslocam o periodo.
+              </p>
+            </div>
+
+            {(() => {
+              const day = Number(settingsStartDay)
+              if (!Number.isInteger(day) || day < 1 || day > 28) return null
+              const ref = new Date()
+              const year = ref.getFullYear()
+              return (
+                <div className="rounded-lg border bg-muted/40 p-3 space-y-1">
+                  <p className="text-xs font-medium">Como ficam os periodos:</p>
+                  {[ref.getMonth(), ref.getMonth() + 1, ref.getMonth() + 2].map((idx) => {
+                    const d = new Date(year, idx, 1)
+                    const m = d.getMonth() + 1
+                    const y = d.getFullYear()
+                    return (
+                      <p key={`${m}-${y}`} className="text-xs text-muted-foreground font-mono">
+                        {MONTH_SHORT[m - 1]}/{y}: {describePeriod(day, m, y)}
+                      </p>
+                    )
+                  })}
+                </div>
+              )
+            })()}
+
+            {settingsError && <p className="text-sm text-destructive">{settingsError}</p>}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSettingsOpen(false)}>Cancelar</Button>
+            <Button onClick={handleSaveSettings} disabled={settingsSaving}>
+              {settingsSaving ? 'Salvando...' : 'Salvar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Create Account Modal */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

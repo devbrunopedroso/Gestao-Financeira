@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getMonthRange, getActivePiggyBankContributions } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 /**
  * GET /api/financial-score
@@ -31,7 +32,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: 'Acesso negado' }, { status: 403 })
     }
 
-    const { startDate, endDate } = getMonthRange(year, month)
+    const startDay = await getMonthStartDay(accountId)
+    const { startDate, endDate } = getMonthRange(year, month, startDay)
 
     // ===== Buscar dados =====
 

@@ -4,6 +4,8 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { financialGoalSchema } from '@/lib/validations'
 import { canEdit } from '@/lib/permissions'
+import { getCompetence, getMonthRange } from '@/lib/helpers'
+import { getMonthStartDay } from '@/lib/account-settings'
 
 async function computeGoalValues(goal: any, accountId: string) {
   const base = {
@@ -58,12 +60,11 @@ async function computeGoalValues(goal: any, accountId: string) {
     base.targetValue = Math.round(target * 100) / 100
     base.currentValue = Math.round(current * 100) / 100
   } else if (goal.type === 'SAVINGS_RATE') {
-    // Current = taxa de poupança do mês atual
-    const now = new Date()
-    const month = now.getMonth() + 1
-    const year = now.getFullYear()
-    const startDate = new Date(year, month - 1, 1)
-    const endDate = new Date(year, month, 0, 23, 59, 59, 999)
+    // Current = taxa de poupança do mês atual (competência da conta, que pode
+    // não começar no dia 1)
+    const startDay = await getMonthStartDay(accountId)
+    const { month, year } = getCompetence(new Date(), startDay)
+    const { startDate, endDate } = getMonthRange(year, month, startDay)
 
     const [fixedIncomes, extraIncomes, fixedExpenses, variableExpenses, piggyBanks] = await Promise.all([
       prisma.fixedIncome.findMany({ where: { accountId } }),

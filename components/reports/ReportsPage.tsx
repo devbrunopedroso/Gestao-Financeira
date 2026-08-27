@@ -22,6 +22,7 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid,
   ResponsiveContainer, Tooltip, Legend,
 } from 'recharts'
+import { useAccountPeriod, useSyncCompetence } from '@/hooks/useAccountPeriod'
 
 interface CategoryExpense {
   categoryId: string | null
@@ -55,6 +56,14 @@ export function ReportsPage() {
   const [selectedAccountId, setSelectedAccountId] = useState('')
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1)
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear())
+
+  // Dia de virada do mes da conta: alinha o periodo ao fechamento do cartao
+  const { monthStartDay } = useAccountPeriod(selectedAccountId)
+  useSyncCompetence(selectedAccountId, monthStartDay, (m, y) => {
+    setCurrentMonth(m)
+    setCurrentYear(y)
+  })
+
 
   // Expenses by category
   const [categoryData, setCategoryData] = useState<{
@@ -206,7 +215,7 @@ export function ReportsPage() {
       {/* Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <AccountSelector value={selectedAccountId} onChange={setSelectedAccountId} />
-        <MonthNavigator month={currentMonth} year={currentYear} onMonthChange={(m, y) => { setCurrentMonth(m); setCurrentYear(y) }} />
+        <MonthNavigator month={currentMonth} year={currentYear} onMonthChange={(m, y) => { setCurrentMonth(m); setCurrentYear(y) }} monthStartDay={monthStartDay} />
       </div>
 
       {selectedAccountId && (

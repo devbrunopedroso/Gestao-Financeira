@@ -21,6 +21,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   ResponsiveContainer, Tooltip, Cell,
 } from 'recharts'
+import { useAccountPeriod, useSyncCompetence } from '@/hooks/useAccountPeriod'
 
 interface MonthlySummary {
   month: number
@@ -55,6 +56,14 @@ export function Dashboard() {
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1)
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear())
+
+  // Dia de virada do mes da conta: alinha o periodo ao fechamento do cartao
+  const { monthStartDay } = useAccountPeriod(selectedAccountId)
+  useSyncCompetence(selectedAccountId, monthStartDay, (m, y) => {
+    setCurrentMonth(m)
+    setCurrentYear(y)
+  })
+
   const [summary, setSummary] = useState<MonthlySummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(false)
@@ -172,6 +181,7 @@ export function Dashboard() {
             {hideValues ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </Button>
           <MonthNavigator
+            monthStartDay={monthStartDay}
             month={currentMonth}
             year={currentYear}
             onMonthChange={(month, year) => {
