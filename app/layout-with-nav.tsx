@@ -3,6 +3,7 @@ import { authOptions } from '@/lib/auth'
 import { Navbar } from '@/components/layout/Navbar'
 import { BottomNav } from '@/components/layout/BottomNav'
 import { PendingInvitationsPopup } from '@/components/invitations/PendingInvitationsPopup'
+import { PullToRefresh } from '@/components/layout/PullToRefresh'
 import { redirect } from 'next/navigation'
 
 export default async function LayoutWithNav({
@@ -18,6 +19,7 @@ export default async function LayoutWithNav({
 
   return (
     <div className="min-h-screen bg-background">
+      <PullToRefresh />
       <Navbar
         userName={session.user?.name || session.user?.email || ''}
         userImage={session.user?.image || undefined}

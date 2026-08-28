@@ -74,6 +74,9 @@
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
+    /* Segura o rubber-band/pull-to-refresh nativo: quem trata o gesto de
+       puxar-para-atualizar e o componente PullToRefresh */
+    overscroll-behavior-y: contain;
   }
 }
 
