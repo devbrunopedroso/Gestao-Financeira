@@ -105,10 +105,18 @@ export async function GET(request: NextRequest) {
     // Buscar caixinhas com contribuicao mensal
     const piggyBanks = await prisma.piggyBank.findMany({
       where: { accountId, monthlyContribution: { not: null } },
-      include: { skippedMonths: { where: { month: monthNum, year: yearNum } } },
+      include: {
+        skippedMonths: { where: { month: monthNum, year: yearNum } },
+        // Aportes do período: definem se a caixinha já teve "baixa" no mês
+        transactions: {
+          where: { type: 'DEPOSIT', date: { gte: startDate, lte: endDate } },
+          select: { id: true, amount: true },
+        },
+      },
     })
 
-    const activePBs = getActivePiggyBankContributions(piggyBanks, startDate, endDate, monthNum, yearNum)
+    const paidPBIds = new Set(piggyBanks.filter((pb) => pb.transactions.length > 0).map((pb) => pb.id))
+    const activePBs = getActivePiggyBankContributions(piggyBanks, startDate, endDate, monthNum, yearNum, paidPBIds)
     const totalPBExpenses = activePBs.reduce((sum, pb) => sum + Number(pb.monthlyContribution), 0)
 
     const totalExpenses = totalFixedExpenses + totalVariableExpenses + totalPBExpenses
@@ -156,6 +164,8 @@ export async function GET(request: NextRequest) {
             id: pb.id,
             amount: Number(pb.monthlyContribution),
             description: `Caixinha: ${pb.name}`,
+            paid: pb.transactions.length > 0,
+            paidAmount: pb.transactions.reduce((sum, t) => sum + Number(t.amount), 0),
           })),
           total: totalPBExpenses,
         },

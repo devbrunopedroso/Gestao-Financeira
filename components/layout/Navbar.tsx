@@ -13,6 +13,7 @@ import {
 import { useState } from 'react'
 import { useTheme } from 'next-themes'
 import { usePWAInstall } from '@/hooks/usePWAInstall'
+import { AlertsCenter } from '@/components/alerts/AlertsCenter'
 
 interface NavbarProps {
   userName?: string | null
@@ -85,6 +86,7 @@ export function Navbar({ userName, userImage }: NavbarProps) {
 
             {/* User + Mobile toggle */}
             <div className="flex items-center gap-2">
+              <AlertsCenter />
               <div className="hidden sm:flex items-center gap-2">
                 <Avatar className="h-8 w-8">
                   {userImage && <AvatarImage src={userImage} alt={userName || ''} />}

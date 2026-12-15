@@ -22,6 +22,7 @@ import {
   ResponsiveContainer, Tooltip, Cell,
 } from 'recharts'
 import { useAccountPeriod, useSyncCompetence } from '@/hooks/useAccountPeriod'
+import { FinancialHealthMeter } from '@/components/dashboard/FinancialHealthMeter'
 
 interface MonthlySummary {
   month: number
@@ -90,6 +91,14 @@ export function Dashboard() {
     if (selectedAccountId) {
       fetchSummary()
     }
+  }, [selectedAccountId, currentMonth, currentYear])
+
+  // Baixa feita pelo modal de alertas: recarrega o resumo
+  useEffect(() => {
+    if (!selectedAccountId) return
+    const onChange = () => fetchSummary()
+    window.addEventListener('finance:data-changed', onChange)
+    return () => window.removeEventListener('finance:data-changed', onChange)
   }, [selectedAccountId, currentMonth, currentYear])
 
   const fetchAccounts = async () => {
@@ -246,6 +255,14 @@ export function Dashboard() {
               </div>
             </Card>
           </div>
+
+          {/* Medidor de saude financeira (score 0-1000 + investido) */}
+          <FinancialHealthMeter
+            accountId={selectedAccountId}
+            month={currentMonth}
+            year={currentYear}
+            hideValues={hideValues}
+          />
 
           {/* Lembretes de Vencimento */}
           {reminders.length > 0 && (

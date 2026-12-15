@@ -28,6 +28,8 @@ model User {
   // Relacionamentos
   accountMemberships AccountMember[]
   createdAccounts    FinancialAccount[] @relation("AccountCreator")
+  pushSubscriptions  PushSubscription[]
+  deviceKeys         DeviceKey[]
 
   @@map("users")
 }
@@ -81,6 +83,9 @@ model FinancialAccount {
   // Dia em que o mês financeiro vira (1-28). Permite alinhar o mês ao
   // ciclo de fechamento do cartão em vez do dia 1 do calendário.
   monthStartDay Int      @default(1)
+  // Valor já investido fora do app (corretora, banco etc.), informado pelo
+  // usuário. Entra no medidor de saúde financeira como reserva.
+  investedAmount Decimal @default(0) @db.Decimal(12, 2)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -98,6 +103,8 @@ model FinancialAccount {
   invitations      AccountInvitation[]
   categoryBudgets  CategoryBudget[]
   financialGoals   FinancialGoal[]
+  deviceKeys       DeviceKey[]
+  purchaseCaptures PurchaseCapture[]
 
   @@map("financial_accounts")
 }
@@ -224,6 +231,9 @@ model VariableExpense {
   account    FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
   categoryId String?
   category   Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  // Compra capturada pela notificação do banco que originou/ligou esta despesa
+  capture PurchaseCapture?
 
   @@map("variable_expenses")
 }
@@ -438,4 +448,108 @@ model FinancialGoal {
   account   FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@map("financial_goals")
+}
+
+// Inscrição de Web Push de um aparelho/navegador do usuário
+model PushSubscription {
+  id        String   @id @default(cuid())
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+// Alertas já enviados por push: evita mandar o mesmo aviso duas vezes no dia
+model AlertDelivery {
+  id        String   @id @default(cuid())
+  alertId   String
+  day       String // YYYY-MM-DD (fuso do Brasil)
+  createdAt DateTime @default(now())
+
+  userId String
+
+  @@unique([userId, alertId, day])
+  @@map("alert_deliveries")
+}
+
+// ===== Captura de compras pela notificação do banco (atalho do iPhone) =====
+
+// Chave de um aparelho: o atalho do iPhone não faz login, então cada aparelho
+// recebe um token próprio. No banco fica só o sha256; o token aparece uma vez.
+model DeviceKey {
+  id              String    @id @default(cuid())
+  name            String
+  tokenHash       String    @unique
+  lastUsedAt      DateTime?
+  lastCaptureAt   DateTime?
+  iosVersion      String?
+  shortcutVersion String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Conta financeira que recebe as compras deste aparelho
+  accountId String
+  account   FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_keys")
+}
+
+enum CaptureKind {
+  CREDIT
+  DEBIT
+  UNKNOWN
+}
+
+enum CaptureStatus {
+  PENDING
+  POSTED
+  LINKED
+  DISMISSED
+}
+
+// Compra lida de uma notificação. Nunca é apagada: é a memória do dedupe.
+model PurchaseCapture {
+  id               String        @id @default(cuid())
+  appKey           String // "itau", "xp", "inter"
+  appName          String
+  kind             CaptureKind
+  amount           Decimal       @db.Decimal(14, 2) // total (parcelado: parcelas x parcela)
+  installmentCount Int?
+  cardLast4        String        @default("")
+  merchantRaw      String?
+  storeName        String?
+  notifiedAt       DateTime
+  occurredOn       String // YYYY-MM-DD no fuso de Brasília
+  rawText          String? // zerado ao resolver
+  dedupeHash       String
+  status           CaptureStatus @default(PENDING)
+  dismissReason    String?
+  iosVersion       String?
+  shortcutVersion  String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  userId      String
+  deviceKeyId String? // sem FK: chave revogada deixa a captura órfã
+  accountId   String
+  account     FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  expenseId String?          @unique // uma despesa serve a uma captura só
+  expense   VariableExpense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, dedupeHash])
+  @@index([accountId, status, notifiedAt])
+  @@index([deviceKeyId, createdAt])
+  @@map("purchase_captures")
 }

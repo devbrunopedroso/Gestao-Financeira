@@ -126,9 +126,14 @@ export async function DELETE(
       )
     }
 
-    await prisma.variableExpense.delete({
-      where: { id },
-    })
+    // Despesa que veio de uma compra capturada: a compra volta para "a lançar"
+    await prisma.$transaction([
+      prisma.purchaseCapture.updateMany({
+        where: { expenseId: id, status: { in: ['POSTED', 'LINKED'] } },
+        data: { status: 'PENDING', expenseId: null },
+      }),
+      prisma.variableExpense.delete({ where: { id } }),
+    ])
 
     return NextResponse.json({ message: 'Despesa variável excluída com sucesso' })
   } catch (error) {

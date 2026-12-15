@@ -3,11 +3,13 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { normalizeMonthStartDay } from '@/lib/helpers'
+import { canEdit } from '@/lib/permissions'
 
 /**
  * PATCH /api/accounts/[id]
  * Atualiza configurações da conta financeira (apenas ADMIN).
- * Body: { name?, monthStartDay? }
+ * Body: { name?, monthStartDay?, investedAmount? }
+ * investedAmount pode ser alterado por qualquer membro com permissão de edição.
  */
 export async function PATCH(
   request: NextRequest,
@@ -26,14 +28,24 @@ export async function PATCH(
       where: { userId_accountId: { userId: session.user.id, accountId: id } },
     })
 
-    if (!membership || membership.role !== 'ADMIN') {
+    const onlyInvested = Object.keys(body).every((k) => k === 'investedAmount')
+    const allowed = onlyInvested ? canEdit(membership?.role) : membership?.role === 'ADMIN'
+    if (!membership || !allowed) {
       return NextResponse.json(
         { message: 'Apenas administradores podem alterar a conta' },
         { status: 403 }
       )
     }
 
-    const data: { name?: string; monthStartDay?: number } = {}
+    const data: { name?: string; monthStartDay?: number; investedAmount?: number } = {}
+
+    if (body.investedAmount !== undefined) {
+      const invested = Number(body.investedAmount)
+      if (!Number.isFinite(invested) || invested < 0 || invested > 9_999_999_999) {
+        return NextResponse.json({ message: 'Valor investido inválido' }, { status: 400 })
+      }
+      data.investedAmount = Math.round(invested * 100) / 100
+    }
 
     if (typeof body.name === 'string' && body.name.trim()) {
       data.name = body.name.trim()

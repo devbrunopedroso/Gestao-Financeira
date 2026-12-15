@@ -21,9 +21,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { Progress } from '@/components/ui/progress'
 import {
   Receipt, Plus, Pencil, Trash2, TrendingDown, CalendarClock, Zap,
-  RotateCcw, Clock, CreditCard, Upload, X, Check, PiggyBank, Wallet, FileText,
+  RotateCcw, Clock, CreditCard, Upload, X, Check, PiggyBank, Wallet, FileText, Smartphone,
 } from 'lucide-react'
 import { useAccountPeriod, useSyncCompetence } from '@/hooks/useAccountPeriod'
+import { CapturesInbox } from '@/components/captures/CapturesInbox'
 
 interface VariableExpense {
   id: string; amount: number; description: string | null; date: string
@@ -36,7 +37,7 @@ interface FixedExpense {
   payments?: Array<{ id: string; month: number; year: number; paidAt: string }>
 }
 interface PiggyBankContribution {
-  id: string; name: string; amount: number
+  id: string; name: string; amount: number; paid: boolean; paidAmount: number
 }
 interface Category { id: string; name: string; icon: string | null; isDefault?: boolean }
 
@@ -75,6 +76,13 @@ export function ExpensesPage() {
   const [variableExpenses, setVariableExpenses] = useState<VariableExpense[]>([])
   const [fixedExpenses, setFixedExpenses] = useState<FixedExpense[]>([])
   const [categories, setCategories] = useState<Category[]>([])
+  // Aba ativa (?tab=captures abre direto "A lancar", usado pelo push/alerta)
+  const [activeTab, setActiveTab] = useState('variable')
+  const [captureCount, setCaptureCount] = useState(0)
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab')
+    if (tab && ['variable', 'fixed', 'budget', 'captures'].includes(tab)) setActiveTab(tab)
+  }, [])
   const [fixedImpact, setFixedImpact] = useState(0)
   const [pbContributions, setPbContributions] = useState<PiggyBankContribution[]>([])
   const [loading, setLoading] = useState(true)
@@ -160,6 +168,8 @@ export function ExpensesPage() {
           id: i.id,
           name: i.description,
           amount: i.amount,
+          paid: !!i.paid,
+          paidAmount: Number(i.paidAmount || 0),
         })))
       }
     } catch (error) {
@@ -170,6 +180,13 @@ export function ExpensesPage() {
   }, [selectedAccountId, currentMonth, currentYear])
 
   useEffect(() => { fetchAll() }, [fetchAll])
+
+  // Baixa feita pelo modal de alertas: recarrega a tela
+  useEffect(() => {
+    const onChange = () => fetchAll()
+    window.addEventListener('finance:data-changed', onChange)
+    return () => window.removeEventListener('finance:data-changed', onChange)
+  }, [fetchAll])
 
   // Fetch budgets
   const fetchBudgets = useCallback(async () => {
@@ -417,13 +434,39 @@ export function ExpensesPage() {
     }
   }
 
-  // Marcar/desmarcar todas as despesas fixas do mes de uma vez
+  // Baixa da caixinha: lanca (ou remove) o aporte mensal no historico da caixinha
+  const [pbError, setPbError] = useState<string | null>(null)
+  const togglePiggyBankPaid = (pb: PiggyBankContribution) =>
+    pb.paid
+      ? fetch(`/api/piggy-banks/${pb.id}/pay?month=${currentMonth}&year=${currentYear}`, { method: 'DELETE' })
+      : fetch(`/api/piggy-banks/${pb.id}/pay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ month: currentMonth, year: currentYear }),
+        })
+
+  const handleTogglePiggyBankPaid = async (pb: PiggyBankContribution) => {
+    setPbError(null)
+    try {
+      const res = await togglePiggyBankPaid(pb)
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        setPbError(data.message || 'Nao foi possivel atualizar a caixinha')
+      }
+      fetchAll()
+    } catch (error) {
+      console.error('Erro ao dar baixa na caixinha:', error)
+    }
+  }
+
+  // Marcar/desmarcar todas as despesas fixas (e caixinhas) do mes de uma vez
   const handleToggleAllPaid = async (markAsPaid: boolean) => {
     const targets = fixedExpenses.filter(e => (e.payments && e.payments.length > 0) !== markAsPaid)
-    if (targets.length === 0) return
+    const pbTargets = pbContributions.filter(pb => pb.paid !== markAsPaid)
+    if (targets.length === 0 && pbTargets.length === 0) return
     setBulkPaying(true)
     try {
-      await Promise.all(targets.map(expense =>
+      await Promise.all([...pbTargets.map(togglePiggyBankPaid), ...targets.map(expense =>
         markAsPaid
           ? fetch(`/api/expenses/fixed/${expense.id}/pay`, {
               method: 'POST',
@@ -433,7 +476,7 @@ export function ExpensesPage() {
           : fetch(`/api/expenses/fixed/${expense.id}/pay?month=${currentMonth}&year=${currentYear}`, {
               method: 'DELETE',
             })
-      ))
+      )])
       fetchAll()
     } catch (error) {
       console.error('Erro ao atualizar pagamentos:', error)
@@ -740,11 +783,21 @@ export function ExpensesPage() {
   const isExpensePaid = (e: FixedExpense) => !!e.payments && e.payments.length > 0
   const paidExpenses = fixedExpenses.filter(isExpensePaid)
   const pendingExpenses = fixedExpenses.filter(e => !isExpensePaid(e))
+  // Caixinhas entram no checklist: tambem sao compromisso do mes
+  const paidPBs = pbContributions.filter(pb => pb.paid)
+  const pendingPBs = pbContributions.filter(pb => !pb.paid)
+  const checklistCount = fixedExpenses.length + pbContributions.length
+  const paidCount = paidExpenses.length + paidPBs.length
+  const pendingCount = pendingExpenses.length + pendingPBs.length
   const paidTotal = paidExpenses.reduce((a, b) => a + Number(b.amount), 0)
+    + paidPBs.reduce((a, b) => a + b.amount, 0)
   const pendingTotal = pendingExpenses.reduce((a, b) => a + Number(b.amount), 0)
-  const paidPercentage = fixedExpenses.length > 0
-    ? Math.round((paidExpenses.length / fixedExpenses.length) * 100)
+    + pendingPBs.reduce((a, b) => a + b.amount, 0)
+  const paidPercentage = checklistCount > 0
+    ? Math.round((paidCount / checklistCount) * 100)
     : 0
+  const visiblePBs = pbContributions
+    .filter(pb => fixedFilter === 'all' || (fixedFilter === 'paid' ? pb.paid : !pb.paid))
   const visibleFixedExpenses = fixedExpenses
     .filter(e => fixedFilter === 'all' || (fixedFilter === 'paid' ? isExpensePaid(e) : !isExpensePaid(e)))
     .sort((a, b) => Number(isExpensePaid(a)) - Number(isExpensePaid(b)))
@@ -797,8 +850,8 @@ export function ExpensesPage() {
           )}
 
           {/* Tabs */}
-          <Tabs defaultValue="variable" className="w-full">
-            <TabsList className="w-full sm:w-auto">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="w-full sm:w-auto overflow-x-auto justify-start">
               <TabsTrigger value="variable" className="flex-1 sm:flex-initial gap-1">
                 <Zap className="h-4 w-4" /> Variaveis
               </TabsTrigger>
@@ -808,7 +861,28 @@ export function ExpensesPage() {
               <TabsTrigger value="budget" className="flex-1 sm:flex-initial gap-1">
                 <Wallet className="h-4 w-4" /> Orcamento
               </TabsTrigger>
+              <TabsTrigger value="captures" className="flex-1 sm:flex-initial gap-1">
+                <Smartphone className="h-4 w-4" /> A lancar
+                {captureCount > 0 && (
+                  <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-white text-[10px] font-bold flex items-center justify-center">
+                    {captureCount > 9 ? '9+' : captureCount}
+                  </span>
+                )}
+              </TabsTrigger>
             </TabsList>
+
+            {/* Compras capturadas pela notificacao do banco */}
+            <TabsContent value="captures" forceMount className="data-[state=inactive]:hidden">
+              {selectedAccountId && (
+                <CapturesInbox
+                  accountId={selectedAccountId}
+                  categories={categories}
+                  resolveCategoryId={resolveCategoryId}
+                  onChanged={fetchAll}
+                  onCountChange={setCaptureCount}
+                />
+              )}
+            </TabsContent>
 
             {/* Variable expenses */}
             <TabsContent value="variable">
@@ -885,11 +959,11 @@ export function ExpensesPage() {
                   </div>
 
                   {/* Checklist do mes: controle do que ja foi pago */}
-                  {fixedExpenses.length > 0 && (
+                  {checklistCount > 0 && (
                     <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs sm:text-sm font-medium">
-                          {paidExpenses.length} de {fixedExpenses.length} pagas
+                          {paidCount} de {checklistCount} pagas
                         </span>
                         <span className="text-xs text-muted-foreground">
                           Pago {formatCurrency(paidTotal)} - Falta {formatCurrency(pendingTotal)}
@@ -899,9 +973,9 @@ export function ExpensesPage() {
                       <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
                         <div className="flex gap-1">
                           {([
-                            ['all', `Todas (${fixedExpenses.length})`],
-                            ['pending', `Pendentes (${pendingExpenses.length})`],
-                            ['paid', `Pagas (${paidExpenses.length})`],
+                            ['all', `Todas (${checklistCount})`],
+                            ['pending', `Pendentes (${pendingCount})`],
+                            ['paid', `Pagas (${paidCount})`],
                           ] as const).map(([value, label]) => (
                             <Button
                               key={value}
@@ -919,10 +993,10 @@ export function ExpensesPage() {
                           size="sm"
                           className="h-7 text-xs gap-1"
                           disabled={bulkPaying}
-                          onClick={() => handleToggleAllPaid(pendingExpenses.length > 0)}
+                          onClick={() => handleToggleAllPaid(pendingCount > 0)}
                         >
                           <Check className="h-3 w-3" />
-                          {pendingExpenses.length > 0 ? 'Marcar todas' : 'Desmarcar todas'}
+                          {pendingCount > 0 ? 'Marcar todas' : 'Desmarcar todas'}
                         </Button>
                       </div>
                     </div>
@@ -935,7 +1009,7 @@ export function ExpensesPage() {
                     <p className="text-sm text-muted-foreground text-center py-6">Nenhuma despesa fixa cadastrada</p>
                   ) : (
                     <div className="space-y-2">
-                      {fixedExpenses.length > 0 && visibleFixedExpenses.length === 0 && (
+                      {checklistCount > 0 && visibleFixedExpenses.length === 0 && visiblePBs.length === 0 && (
                         <p className="text-sm text-muted-foreground text-center py-6">
                           {fixedFilter === 'pending' ? 'Todas as despesas fixas ja foram pagas' : 'Nenhuma despesa paga ainda'}
                         </p>
@@ -995,22 +1069,41 @@ export function ExpensesPage() {
                           </div>
                         )
                       })}
-                      {pbContributions.length > 0 && (
+                      {visiblePBs.length > 0 && (
                         <>
-                          {fixedExpenses.length > 0 && <Separator />}
+                          {visibleFixedExpenses.length > 0 && <Separator />}
                           <p className="text-xs font-medium text-muted-foreground flex items-center gap-1 pt-1">
                             <PiggyBank className="h-3.5 w-3.5" /> Caixinhas e Patrimônios
                           </p>
-                          {pbContributions.map(pb => (
-                            <div key={pb.id} className="flex items-center justify-between p-3 rounded-lg border bg-muted/30">
+                          {pbError && (
+                            <p className="text-xs text-destructive">{pbError}</p>
+                          )}
+                          {visiblePBs.map(pb => (
+                            <div key={pb.id} className={`flex items-center justify-between p-3 rounded-lg border bg-muted/30 ${pb.paid ? 'opacity-60' : ''}`}>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePiggyBankPaid(pb)}
+                                aria-label={pb.paid ? 'Desfazer aporte do mes' : 'Dar baixa (lancar aporte na caixinha)'}
+                                title={pb.paid ? 'Desfazer aporte do mes' : 'Dar baixa (lancar aporte na caixinha)'}
+                                className={`mr-3 shrink-0 h-5 w-5 rounded border flex items-center justify-center transition-colors ${
+                                  pb.paid
+                                    ? 'bg-success border-success text-success-foreground'
+                                    : 'border-muted-foreground/40 hover:border-primary'
+                                }`}
+                              >
+                                {pb.paid && <Check className="h-3.5 w-3.5" />}
+                              </button>
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <p className="font-semibold text-sm sm:text-base text-destructive">{formatCurrency(pb.amount)}</p>
-                                  <Badge variant="secondary" className="text-xs gap-1">
-                                    <PiggyBank className="h-3 w-3" /> Contribuição
+                                  <p className={`font-semibold text-sm sm:text-base ${pb.paid ? 'line-through text-muted-foreground' : 'text-destructive'}`}>{formatCurrency(pb.amount)}</p>
+                                  <Badge variant={pb.paid ? 'success' : 'secondary'} className="text-xs gap-1">
+                                    <PiggyBank className="h-3 w-3" /> {pb.paid ? 'Aporte lancado' : 'Contribuicao'}
                                   </Badge>
                                 </div>
-                                <p className="text-xs sm:text-sm text-muted-foreground truncate">{pb.name}</p>
+                                <p className="text-xs sm:text-sm text-muted-foreground truncate">
+                                  {pb.name}
+                                  {pb.paid && pb.paidAmount !== pb.amount && ` - aportado ${formatCurrency(pb.paidAmount)}`}
+                                </p>
                               </div>
                             </div>
                           ))}

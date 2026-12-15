@@ -121,7 +121,16 @@ export function getActivePiggyBankContributions<T extends {
   targetAmount: any
   monthlyContribution: any
   skippedMonths: Array<{ month: number; year: number }>
-}>(piggyBanks: T[], monthStart: Date, monthEnd: Date, month: number, year: number): T[] {
+}>(
+  piggyBanks: T[],
+  monthStart: Date,
+  monthEnd: Date,
+  month: number,
+  year: number,
+  // Caixinhas que já receberam aporte no período: continuam listadas mesmo se
+  // o aporte do mês completou a meta (senão a "baixa" sumiria da despesa).
+  paidInPeriod?: Set<string>,
+): T[] {
   return piggyBanks.filter((pb) => {
     const contribution = Number(pb.monthlyContribution)
     if (!contribution || contribution <= 0) return false
@@ -138,8 +147,15 @@ export function getActivePiggyBankContributions<T extends {
     const isActive = pbStart <= monthEnd && (!pbEnd || pbEnd >= monthStart)
     const isSkipped = pb.skippedMonths.some(s => s.month === month && s.year === year)
     const isCompleted = Number(pb.currentAmount) >= Number(pb.targetAmount)
+    const paidThisPeriod = !!paidInPeriod && 'id' in pb && paidInPeriod.has((pb as any).id)
 
-    return isActive && !isSkipped && !isCompleted
+    return isActive && !isSkipped && (!isCompleted || paidThisPeriod)
   })
 }
 
+
+
+/** Marcador na descrição do aporte gerado pela baixa da caixinha em Despesas. */
+export function piggyBankMonthlyDepositLabel(month: number, year: number) {
+  return `Aporte mensal ${String(month).padStart(2, '0')}/${year}`
+}
