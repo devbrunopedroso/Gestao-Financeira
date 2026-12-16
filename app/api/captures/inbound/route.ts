@@ -82,7 +82,11 @@ const firstKey = (obj: Record<string, unknown>, names: string[]) => {
  * tira dele app/título/corpo. Texto puro vira o corpo.
  */
 function applyInputFallback(body: Record<string, unknown>) {
-  const input = firstKey(body, ['input', 'entrada', 'notification', 'notificacao'])
+  // Campo vazio conta como ausente: o atalho manda "" quando a variável não resolve
+  for (const k of ['app', 'title', 'subtitle', 'body']) {
+    if (typeof body[k] === 'string' && !(body[k] as string).trim()) delete body[k]
+  }
+  const input = firstKey(body, ['input', 'entrada', 'notification', 'notificacao', 'texto', 'text'])
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     const obj = input as Record<string, unknown>
     body.app ??= firstKey(obj, ['app', 'aplicativo', 'appname', 'bundleid'])
@@ -90,7 +94,8 @@ function applyInputFallback(body: Record<string, unknown>) {
     body.subtitle ??= firstKey(obj, ['subtitle', 'subtitulo'])
     body.body ??= firstKey(obj, ['body', 'corpo', 'text', 'texto', 'message', 'mensagem'])
   } else if (typeof input === 'string' && input.trim() && body.body == null) {
-    body.body = input.trim()
+    // Texto montado na automação ("Título\nCorpo"): o leitor junta tudo de qualquer forma
+    body.body = input.trim().slice(0, 1000)
   }
   // Sem o app ainda dá para ler a compra; só o filtro de apps de mensagem fica de fora
   if (body.app == null && body.body != null) body.app = 'Notificação'
