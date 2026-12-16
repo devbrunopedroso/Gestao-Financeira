@@ -45,6 +45,31 @@ async function readBody(request: NextRequest): Promise<{ body: Record<string, un
   }
 }
 
+/**
+ * Texto de um campo que pode vir como string, número ou objeto (o Atalhos às vezes
+ * manda o App como objeto). Corta no tamanho máximo; '' quando não há texto.
+ */
+function textOf(value: unknown, max: number): string {
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value).slice(0, max)
+  if (typeof value === 'string') return value.slice(0, max)
+  if (Array.isArray(value)) return textOf(value[0], max)
+  if (value && typeof value === 'object') {
+    const named = firstKey(value as Record<string, unknown>, ['name', 'nome', 'title', 'titulo', 'localizedname', 'displayname', 'bundleidentifier', 'bundleid', 'text', 'texto'])
+    return named === undefined ? '' : textOf(named, max)
+  }
+  return ''
+}
+
+/** Campos recebidos e seus tipos (sem os valores), para o log */
+function describeFields(body: Record<string, unknown>): string {
+  const parts = Object.entries(body).slice(0, 12).map(([k, v]) => {
+    const type = v === null ? 'null' : Array.isArray(v) ? 'lista' : typeof v
+    const empty = v === '' || (typeof v === 'object' && v !== null && Object.keys(v).length === 0)
+    return `${k}:${type}${empty ? '(vazio)' : ''}`
+  })
+  return parts.join(', ') || 'nenhum'
+}
+
 const firstKey = (obj: Record<string, unknown>, names: string[]) => {
   for (const [k, v] of Object.entries(obj)) {
     if (names.includes(k.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()) && v != null && v !== '') return v
@@ -160,28 +185,20 @@ export async function POST(request: NextRequest) {
 
   applyInputFallback(body)
 
-  const app = str(body.app, 1, 80)
-  appName = app ? app.trim() : null
-  const title = str(body.title ?? '', 0, 200)
-  const subtitle = body.subtitle == null ? '' : str(body.subtitle, 0, 200)
-  const text = str(body.body, 1, 1000)
+  // Só o corpo é obrigatório: app/título vazios ou em outro formato não derrubam a compra
+  const app = (textOf(body.app, 80) || 'Notificação').trim()
+  appName = app
+  const title = textOf(body.title, 200)
+  const subtitle = textOf(body.subtitle, 200)
+  const text = textOf(body.body, 1000)
   const notifiedAtRaw = str(body.notifiedAt, 1, 60)
   const iosVersion = str(body.iosVersion, 1, 20) ?? '?'
   const shortcutVersion = str(body.shortcutVersion, 1, 20) ?? '?'
   const preview = [title, subtitle, text].filter(Boolean).join(' · ').slice(0, 300) || null
 
-  const keys = Object.keys(body).slice(0, 10).join(', ') || 'nenhum'
-  if (app === null) {
-    return reply('rejected', 400, { message: 'app inválido' }, {
-      reason: `Campo "app" vazio ou ausente (campos recebidos: ${keys})`, preview,
-    })
-  }
-  if (title === null || subtitle === null) {
-    return reply('rejected', 400, { message: 'title/subtitle inválidos' }, { preview })
-  }
-  if (text === null) {
-    return reply('rejected', 400, { message: 'body inválido' }, {
-      reason: 'Campo "body" vazio: confira "Mostrar Pré-visualizações: Sempre" e o campo Corpo no Dicionário',
+  if (!text) {
+    return reply('rejected', 400, { message: 'body inválido', received: describeFields(body) }, {
+      reason: `Campo "body" vazio: confira "Mostrar Pré-visualizações: Sempre" e a propriedade Corpo (recebido: ${describeFields(body)})`,
       preview,
     })
   }
