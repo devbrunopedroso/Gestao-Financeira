@@ -11,6 +11,12 @@ const read = (app, title, body, subtitle = '') => readCapture({ app, title, subt
 
 const captured = [
   {
+    name: 'XP cartão digital (texto real, 15/12/2026)',
+    app: 'XP Investimentos', title: 'Cartão XP',
+    body: 'Compra de R$ 23,00 APROVADA em RESPIRO CAFE via cartão digital.',
+    want: { amount: 23, storeName: 'Respiro Cafe', installmentCount: null },
+  },
+  {
     name: 'Inter crédito (texto real do documento)',
     app: 'Inter', title: 'Compra no crédito',
     body: 'Olá, Fulano. Você acaba de comprar R$ 141,16 em POSTO LINHA VERDE LTDA. A compra foi no crédito nacional, com o cartão final 5678.',
@@ -100,6 +106,8 @@ const discarded = [
   ['Inter', 'Compra cancelada', 'Sua compra de R$ 20,00 em LOJA X foi cancelada.'],
   ['Inter', 'Compra internacional', 'Você acaba de comprar US$ 9,99 em NETFLIX.COM no crédito internacional, cartão final 5678.'],
   ['Itaú', 'Verificação', 'Compra de R$ 0,00 aprovada em APPLE.COM/BILL no cartão final 1234.'],
+  ['XP Investimentos', 'Novo boleto emitido', 'Confira seu boleto BANCO XP S/A no valor de R$ 7.411,02'],
+  ['XP Investimentos', 'Novo boleto emitido', 'Confira seu boleto COONECTA no valor de R$ 116,70'],
   ['XP', 'Resgate', 'Resgate de R$ 500,00 do seu investimento realizado.'],
   ['Itaú', 'Código', 'Seu código de segurança para compra é 123456.'],
   ['WhatsApp', 'Maria', 'Fiz uma compra de R$ 30,00 em LOJA X no cartão final 1234'],

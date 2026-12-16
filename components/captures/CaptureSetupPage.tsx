@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { AccountSelector } from '@/components/accounts/AccountSelector'
 import {
   Smartphone, KeyRound, Copy, Check, Trash2, Loader2, AlertTriangle, ArrowLeft, Send,
+  RefreshCw, ScrollText,
 } from 'lucide-react'
 
 interface DeviceKey {
@@ -21,6 +22,112 @@ interface DeviceKey {
   iosVersion: string | null
   shortcutVersion: string | null
   account: { id: string; name: string }
+}
+
+interface CaptureAttempt {
+  id: string
+  deviceKeyId: string
+  outcome: 'captured' | 'discarded' | 'duplicate' | 'rejected' | 'rate_limited' | 'error'
+  status: number
+  reason: string | null
+  appName: string | null
+  preview: string | null
+  userAgent: string | null
+  createdAt: string
+}
+
+const OUTCOME: Record<CaptureAttempt['outcome'], { label: string; variant: 'success' | 'warning' | 'destructive' | 'secondary' | 'outline' }> = {
+  captured: { label: 'Capturada', variant: 'success' },
+  duplicate: { label: 'Repetida', variant: 'secondary' },
+  discarded: { label: 'Ignorada', variant: 'outline' },
+  rejected: { label: 'Recusada', variant: 'destructive' },
+  rate_limited: { label: 'Limite', variant: 'warning' },
+  error: { label: 'Erro', variant: 'destructive' },
+}
+
+const brtTime = (iso: string) => new Date(iso).toLocaleString('pt-BR', {
+  timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+})
+
+function AttemptsLog({ keys, refreshKey }: { keys: DeviceKey[]; refreshKey: number }) {
+  const [attempts, setAttempts] = useState<CaptureAttempt[]>([])
+  const [loading, setLoading] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetch('/api/device-keys/attempts?limit=50', { cache: 'no-store' })
+      if (res.ok) setAttempts(await res.json())
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  // Atualiza sozinho a cada 15 s com a página visível: ajuda a testar com o iPhone na mão
+  useEffect(() => {
+    load()
+    const id = setInterval(() => { if (document.visibilityState === 'visible') load() }, 15_000)
+    return () => clearInterval(id)
+  }, [load, refreshKey])
+
+  const names = new Map(keys.map(k => [k.id, k.name]))
+
+  return (
+    <Card>
+      <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2 space-y-0">
+        <div>
+          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+            <ScrollText className="h-5 w-5" /> 4. Log de tentativas
+          </CardTitle>
+          <p className="text-xs text-muted-foreground mt-1">
+            Cada vez que o atalho chama o servidor, inclusive as recusadas. Guardado por 7 dias.
+          </p>
+        </div>
+        <Button size="sm" variant="outline" className="gap-1 shrink-0" onClick={load} disabled={loading}>
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Atualizar
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {attempts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Nenhuma tentativa ainda. Se uma notificação do banco chegou e nada aparece aqui, a automação
+            não disparou ou o atalho não tem o cabeçalho Authorization com a chave.
+          </p>
+        ) : attempts.map(a => {
+          const o = OUTCOME[a.outcome] ?? OUTCOME.error
+          const expanded = open === a.id
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setOpen(expanded ? null : a.id)}
+              className="w-full text-left rounded-lg border p-2.5 hover:bg-muted/40 transition-colors"
+            >
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge variant={o.variant} className="text-[10px]">{o.label}</Badge>
+                <span className="text-xs tabular-nums text-muted-foreground">{brtTime(a.createdAt)}</span>
+                {a.appName && <span className="text-xs font-medium">{a.appName}</span>}
+                {keys.length > 1 && (
+                  <span className="text-[10px] text-muted-foreground">· {names.get(a.deviceKeyId) ?? 'aparelho'}</span>
+                )}
+                <span className="text-[10px] text-muted-foreground ml-auto">HTTP {a.status}</span>
+              </div>
+              {a.reason && <p className="text-xs mt-1">{a.reason}</p>}
+              {a.preview && (
+                <p className={`text-xs text-muted-foreground mt-1 font-mono break-words ${expanded ? '' : 'line-clamp-1'}`}>
+                  {a.preview}
+                </p>
+              )}
+              {expanded && a.userAgent && (
+                <p className="text-[10px] text-muted-foreground mt-1 break-all">{a.userAgent}</p>
+              )}
+            </button>
+          )
+        })}
+      </CardContent>
+    </Card>
+  )
 }
 
 function timeAgo(iso: string | null) {
@@ -79,6 +186,7 @@ export function CaptureSetupPage() {
   const [error, setError] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<string | null>(null)
   const [origin, setOrigin] = useState('')
+  const [logVersion, setLogVersion] = useState(0)
 
   useEffect(() => { setOrigin(window.location.origin) }, [])
   const inboundUrl = `${origin}/api/captures/inbound`
@@ -137,6 +245,7 @@ export function CaptureSetupPage() {
       ? `Resposta: ${data.outcome}. ${data.outcome === 'captured' ? 'Veja em Despesas → A lançar (pode descartar).' : ''}`
       : `Erro ${res.status}: ${data.message || ''}`)
     await load()
+    setLogVersion(v => v + 1)
   }
 
   return (
@@ -254,6 +363,8 @@ export function CaptureSetupPage() {
           ))}
         </CardContent>
       </Card>
+
+      <AttemptsLog keys={keys} refreshKey={logVersion} />
     </div>
   )
 }

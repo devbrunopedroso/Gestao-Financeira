@@ -5,23 +5,70 @@ import { prisma } from '@/lib/prisma'
 import { canEdit } from '@/lib/permissions'
 import { formatCurrency } from '@/lib/helpers'
 import { readCapture, appKeyFrom } from '@/lib/captures/reader'
-import { parseDeviceAuthHeader, hashDeviceToken } from '@/lib/captures/device-key'
-import { NOTIFIED_AT_RE, effectiveNotifiedAt, brazilDay, toSecondIso } from '@/lib/captures/time'
+import { parseDeviceAuthHeader, hashDeviceToken, tokenPrefixHint } from '@/lib/captures/device-key'
+import { parseNotifiedAt, effectiveNotifiedAt, brazilDay, toSecondIso } from '@/lib/captures/time'
+import { logCaptureAttempt, countRecentAttempts, type AttemptOutcome } from '@/lib/captures/attempts'
 import { isPushConfigured, sendPushToUser } from '@/lib/push'
 
 export const dynamic = 'force-dynamic'
 
-const RATE_LIMIT_PER_MINUTE = 20
+const RATE_LIMIT_PER_MINUTE = 30
 const LAST_USED_THROTTLE_MS = 5 * 60 * 1000
 
-const unauthorized = () =>
-  NextResponse.json({ message: 'Chave do aparelho inválida' }, { status: 401 })
-
-const badRequest = (message: string) => NextResponse.json({ message }, { status: 400 })
+type KeyRef = { id: string; userId: string }
 
 function str(value: unknown, min: number, max: number): string | null {
+  if (typeof value === 'number' || typeof value === 'boolean') value = String(value)
   if (typeof value !== 'string') return null
   return value.length >= min && value.length <= max ? value : null
+}
+
+/** Lê o corpo como JSON ou formulário (o Atalhos pode mandar qualquer um dos dois) */
+async function readBody(request: NextRequest): Promise<{ body: Record<string, unknown> | null; raw: string }> {
+  const type = request.headers.get('content-type') || ''
+  if (type.includes('multipart/form-data') || type.includes('application/x-www-form-urlencoded')) {
+    try {
+      const form = await request.formData()
+      const body: Record<string, unknown> = {}
+      form.forEach((value, key) => { if (typeof value === 'string') body[key] = value })
+      return { body, raw: '' }
+    } catch {
+      return { body: null, raw: '' }
+    }
+  }
+  const raw = await request.text().catch(() => '')
+  try {
+    const parsed = JSON.parse(raw)
+    return { body: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null, raw }
+  } catch {
+    return { body: null, raw }
+  }
+}
+
+const firstKey = (obj: Record<string, unknown>, names: string[]) => {
+  for (const [k, v] of Object.entries(obj)) {
+    if (names.includes(k.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()) && v != null && v !== '') return v
+  }
+  return undefined
+}
+
+/**
+ * Atalho montado com a notificação inteira num campo só ("input" = Entrada do Atalho):
+ * tira dele app/título/corpo. Texto puro vira o corpo.
+ */
+function applyInputFallback(body: Record<string, unknown>) {
+  const input = firstKey(body, ['input', 'entrada', 'notification', 'notificacao'])
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const obj = input as Record<string, unknown>
+    body.app ??= firstKey(obj, ['app', 'aplicativo', 'appname', 'bundleid'])
+    body.title ??= firstKey(obj, ['title', 'titulo'])
+    body.subtitle ??= firstKey(obj, ['subtitle', 'subtitulo'])
+    body.body ??= firstKey(obj, ['body', 'corpo', 'text', 'texto', 'message', 'mensagem'])
+  } else if (typeof input === 'string' && input.trim() && body.body == null) {
+    body.body = input.trim()
+  }
+  // Sem o app ainda dá para ler a compra; só o filtro de apps de mensagem fica de fora
+  if (body.app == null && body.body != null) body.app = 'Notificação'
 }
 
 /**
@@ -29,80 +76,158 @@ function str(value: unknown, min: number, max: number): string | null {
  * Recebe a notificação de compra enviada pelo atalho do iPhone.
  * Authorization: Bearer gf1.<48 hex>   (sem sessão/cookie)
  * Responde 200 com outcome: captured | discarded | duplicate.
+ * Toda chamada atribuível a um aparelho fica no log (capture_attempts, 7 dias).
  */
 export async function POST(request: NextRequest) {
-  // ===== 1. Autentica pela chave do aparelho =====
-  const token = parseDeviceAuthHeader(request.headers.get('authorization'))
-  if (!token) return unauthorized()
+  const userAgent = request.headers.get('user-agent')
+  let key: KeyRef | null = null
+  let appName: string | null = null
 
-  const deviceKey = await prisma.deviceKey.findUnique({
-    where: { tokenHash: hashDeviceToken(token) },
-    include: { user: { select: { blocked: true } } },
-  })
-  if (!deviceKey || deviceKey.user.blocked) return unauthorized()
+  const reply = async (
+    outcome: AttemptOutcome,
+    status: number,
+    payload: Record<string, unknown>,
+    extra: { reason?: string; preview?: string | null } = {},
+  ) => {
+    if (key) {
+      await logCaptureAttempt({
+        deviceKeyId: key.id, userId: key.userId, outcome, status,
+        reason: extra.reason ?? (typeof payload.message === 'string' ? payload.message : null),
+        appName, preview: extra.preview ?? null, userAgent,
+      })
+    }
+    return NextResponse.json(payload, { status })
+  }
+
+  // ===== 1. Autentica pela chave do aparelho =====
+  const authHeader = request.headers.get('authorization')
+  const token = parseDeviceAuthHeader(authHeader)
+  const deviceKey = token
+    ? await prisma.deviceKey.findUnique({
+      where: { tokenHash: hashDeviceToken(token) },
+      include: { user: { select: { blocked: true } } },
+    })
+    : null
+
+  if (!deviceKey) {
+    // Chave errada mas parecida com uma existente (truncada, com lixo): registra no aparelho dela
+    const prefix = tokenPrefixHint(authHeader)
+    if (prefix) {
+      const matches = await prisma.deviceKey.findMany({
+        where: { tokenPrefix: prefix }, select: { id: true, userId: true }, take: 2,
+      })
+      if (matches.length === 1 && await countRecentAttempts(matches[0].id) < RATE_LIMIT_PER_MINUTE) {
+        key = matches[0]
+      }
+    }
+    const reason = !authHeader
+      ? 'Sem cabeçalho Authorization'
+      : token
+        ? 'Chave não encontrada (revogada ou de outro ambiente)'
+        : 'Chave fora do formato: confira se foi colada inteira (gf1. + 48 caracteres)'
+    return reply('rejected', 401, { message: 'Chave do aparelho inválida' }, { reason })
+  }
+
+  key = { id: deviceKey.id, userId: deviceKey.userId }
+
+  // Limite por aparelho (conta todas as chamadas, não só as compras)
+  if (await countRecentAttempts(deviceKey.id) >= RATE_LIMIT_PER_MINUTE) {
+    // Não registra: o próprio log é o que está sendo limitado
+    return NextResponse.json({ message: 'Muitas requisições' }, { status: 429 })
+  }
+
+  if (deviceKey.user.blocked) {
+    return reply('rejected', 401, { message: 'Chave do aparelho inválida' }, { reason: 'Usuário bloqueado' })
+  }
 
   // Permissão conferida a cada chamada: permissão retirada derruba a chave
   const membership = await prisma.accountMember.findUnique({
     where: { userId_accountId: { userId: deviceKey.userId, accountId: deviceKey.accountId } },
   })
-  if (!membership || !canEdit(membership.role)) return unauthorized()
+  if (!membership || !canEdit(membership.role)) {
+    return reply('rejected', 401, { message: 'Chave do aparelho inválida' }, {
+      reason: 'Sem permissão de edição na conta deste aparelho',
+    })
+  }
 
   // ===== 2. Valida o corpo =====
-  const body = await request.json().catch(() => null)
-  if (!body || typeof body !== 'object') return badRequest('Corpo inválido')
+  const { body, raw } = await readBody(request)
+  if (!body) {
+    return reply('rejected', 400, { message: 'Corpo inválido: envie JSON (Corpo da Solicitação → JSON)' }, {
+      preview: raw ? raw.slice(0, 300) : null,
+    })
+  }
+
+  applyInputFallback(body)
 
   const app = str(body.app, 1, 80)
+  appName = app ? app.trim() : null
   const title = str(body.title ?? '', 0, 200)
   const subtitle = body.subtitle == null ? '' : str(body.subtitle, 0, 200)
   const text = str(body.body, 1, 1000)
-  const notifiedAtRaw = str(body.notifiedAt, 1, 40)
-  const iosVersion = str(body.iosVersion, 1, 20)
-  const shortcutVersion = str(body.shortcutVersion, 1, 20)
+  const notifiedAtRaw = str(body.notifiedAt, 1, 60)
+  const iosVersion = str(body.iosVersion, 1, 20) ?? '?'
+  const shortcutVersion = str(body.shortcutVersion, 1, 20) ?? '?'
+  const preview = [title, subtitle, text].filter(Boolean).join(' · ').slice(0, 300) || null
 
-  if (app === null) return badRequest('app inválido')
-  if (title === null || subtitle === null) return badRequest('title/subtitle inválidos')
-  if (text === null) return badRequest('body inválido')
-  if (!notifiedAtRaw || !NOTIFIED_AT_RE.test(notifiedAtRaw)) {
-    return badRequest('notifiedAt deve ser ISO 8601 com fuso (ex: 2026-11-11T13:23:05-03:00)')
+  const keys = Object.keys(body).slice(0, 10).join(', ') || 'nenhum'
+  if (app === null) {
+    return reply('rejected', 400, { message: 'app inválido' }, {
+      reason: `Campo "app" vazio ou ausente (campos recebidos: ${keys})`, preview,
+    })
   }
-  const notifiedAt = new Date(notifiedAtRaw)
-  if (Number.isNaN(notifiedAt.getTime())) return badRequest('notifiedAt inválido')
-  if (iosVersion === null || shortcutVersion === null) return badRequest('iosVersion/shortcutVersion inválidos')
+  if (title === null || subtitle === null) {
+    return reply('rejected', 400, { message: 'title/subtitle inválidos' }, { preview })
+  }
+  if (text === null) {
+    return reply('rejected', 400, { message: 'body inválido' }, {
+      reason: 'Campo "body" vazio: confira "Mostrar Pré-visualizações: Sempre" e o campo Corpo no Dicionário',
+      preview,
+    })
+  }
 
-  // ===== 3. Limite por chave =====
-  const recent = await prisma.purchaseCapture.count({
-    where: { deviceKeyId: deviceKey.id, createdAt: { gte: new Date(Date.now() - 60_000) } },
-  })
-  if (recent >= RATE_LIMIT_PER_MINUTE) {
-    return NextResponse.json({ message: 'Muitas requisições' }, { status: 429 })
-  }
+  // Horário ilegível não perde a compra: usa o instante da chegada
+  const now = new Date()
+  const parsedAt = notifiedAtRaw ? parseNotifiedAt(notifiedAtRaw) : null
+  const notifiedAt = parsedAt?.date ?? now
+  const timeNote = !notifiedAtRaw
+    ? 'notifiedAt ausente: usado o horário de chegada'
+    : !parsedAt
+      ? `notifiedAt ilegível ("${notifiedAtRaw.slice(0, 40)}"): usado o horário de chegada`
+      : parsedAt.assumedTz ? 'notifiedAt sem fuso: assumido -03:00' : null
 
   // Registra a chegada (no máximo a cada 5 min), mesmo se for descartada
-  const now = new Date()
   const touch = !deviceKey.lastUsedAt
     || now.getTime() - deviceKey.lastUsedAt.getTime() > LAST_USED_THROTTLE_MS
     || deviceKey.iosVersion !== iosVersion
     || deviceKey.shortcutVersion !== shortcutVersion
+    || !deviceKey.tokenPrefix
+  const keyData = {
+    lastUsedAt: now, iosVersion, shortcutVersion,
+    // Chaves antigas não tinham o prefixo: completa aqui
+    ...(!deviceKey.tokenPrefix && token ? { tokenPrefix: token.slice(4, 12) } : {}),
+  }
 
-  // ===== 4. Lê o texto: não é compra → nada é gravado =====
+  // ===== 3. Lê o texto: não é compra → nada é gravado =====
   const reading = readCapture({ app, title, subtitle, body: text })
   if (!reading) {
     if (touch) {
-      await prisma.deviceKey.update({
-        where: { id: deviceKey.id },
-        data: { lastUsedAt: now, iosVersion, shortcutVersion },
-      }).catch(() => {})
+      await prisma.deviceKey.update({ where: { id: deviceKey.id }, data: keyData }).catch(() => {})
     }
-    return NextResponse.json({ outcome: 'discarded' })
+    return reply('discarded', 200, { outcome: 'discarded' }, {
+      reason: 'Não reconhecido como compra no cartão (Pix, boleto, fatura, estorno, texto desconhecido…)',
+      preview,
+    })
   }
 
-  // ===== 5. Grava (dedupe pelo UNIQUE) =====
+  // ===== 4. Grava (dedupe pelo UNIQUE) =====
   const appKey = appKeyFrom(app)
   // O hash usa o horário como veio: o reenvio do mesmo POST tem de bater
   const dedupeHash = createHash('sha256')
     .update(JSON.stringify([appKey, title, subtitle, text, toSecondIso(notifiedAt)]))
     .digest('hex')
   const effective = effectiveNotifiedAt(notifiedAt, now)
+  const summary = `${formatCurrency(reading.amount)}${reading.storeName ? ` · ${reading.storeName}` : ''}`
 
   try {
     await prisma.purchaseCapture.create({
@@ -128,18 +253,19 @@ export async function POST(request: NextRequest) {
     })
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      return NextResponse.json({ outcome: 'duplicate' })
+      return reply('duplicate', 200, { outcome: 'duplicate' }, { reason: `Já recebida: ${summary}` })
     }
     // Só o código do erro: a mensagem do banco pode citar o valor da linha
-    console.error('Erro ao gravar captura:', (error as any)?.code || 'unknown')
-    return NextResponse.json({ message: 'Erro ao gravar' }, { status: 500 })
+    const code = (error as any)?.code || 'unknown'
+    console.error('Erro ao gravar captura:', code)
+    return reply('error', 500, { message: 'Erro ao gravar' }, { reason: `Erro ao gravar no banco (${code})` })
   }
 
-  // ===== 6. Depois de gravar: nada aqui derruba o 200 =====
+  // ===== 5. Depois de gravar: nada aqui derruba o 200 =====
   try {
     await prisma.deviceKey.update({
       where: { id: deviceKey.id },
-      data: { lastUsedAt: now, lastCaptureAt: now, iosVersion, shortcutVersion },
+      data: { ...keyData, lastCaptureAt: now },
     })
   } catch (error) {
     console.error('Erro ao registrar aparelho:', (error as any)?.code || 'unknown')
@@ -147,10 +273,9 @@ export async function POST(request: NextRequest) {
 
   if (isPushConfigured()) {
     try {
-      const where = reading.storeName ? ` · ${reading.storeName}` : ''
       await sendPushToUser(deviceKey.userId, {
         title: 'Compra a lançar',
-        body: `${formatCurrency(reading.amount)}${where}`,
+        body: summary,
         url: '/expenses?tab=captures',
         tag: 'captures',
       })
@@ -159,5 +284,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ outcome: 'captured' })
+  return reply('captured', 200, { outcome: 'captured' }, {
+    reason: timeNote ? `${summary} (${timeNote})` : summary,
+  })
 }

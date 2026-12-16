@@ -53,9 +53,9 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const { token, tokenHash } = generateDeviceToken()
+  const { token, tokenHash, tokenPrefix } = generateDeviceToken()
   const key = await prisma.deviceKey.create({
-    data: { name, tokenHash, userId, accountId },
+    data: { name, tokenHash, tokenPrefix, userId, accountId },
     select: { id: true, name: true, createdAt: true },
   })
 

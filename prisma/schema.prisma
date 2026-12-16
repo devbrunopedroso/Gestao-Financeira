@@ -488,6 +488,8 @@ model DeviceKey {
   id              String    @id @default(cuid())
   name            String
   tokenHash       String    @unique
+  // 8 primeiros hex do segredo: atribui tentativas com a chave colada errada
+  tokenPrefix     String    @default("")
   lastUsedAt      DateTime?
   lastCaptureAt   DateTime?
   iosVersion      String?
@@ -501,8 +503,33 @@ model DeviceKey {
   accountId String
   account   FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
+  attempts CaptureAttempt[]
+
   @@index([userId])
+  @@index([tokenPrefix])
   @@map("device_keys")
+}
+
+// Log de cada chamada do atalho (aceita ou recusada), guardado por 7 dias
+model CaptureAttempt {
+  id        String   @id @default(cuid())
+  // captured | discarded | duplicate | rejected | rate_limited | error
+  outcome   String   @db.VarChar(20)
+  status    Int
+  reason    String?  @db.VarChar(300)
+  appName   String?  @db.VarChar(80)
+  // Texto da notificação (só descartadas/recusadas), até 300 caracteres
+  preview   String?  @db.VarChar(300)
+  userAgent String?  @db.VarChar(200)
+  createdAt DateTime @default(now())
+
+  userId      String
+  deviceKeyId String
+  deviceKey   DeviceKey @relation(fields: [deviceKeyId], references: [id], onDelete: Cascade)
+
+  @@index([deviceKeyId, createdAt])
+  @@index([userId, createdAt])
+  @@map("capture_attempts")
 }
 
 enum CaptureKind {
