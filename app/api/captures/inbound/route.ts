@@ -7,6 +7,7 @@ import { formatCurrency } from '@/lib/helpers'
 import { readCapture, appKeyFrom } from '@/lib/captures/reader'
 import { parseDeviceAuthHeader, hashDeviceToken, tokenPrefixHint } from '@/lib/captures/device-key'
 import { parseNotifiedAt, effectiveNotifiedAt, brazilDay, toSecondIso } from '@/lib/captures/time'
+import { parseLabeledText } from '@/lib/captures/labeled'
 import { logCaptureAttempt, countRecentAttempts, type AttemptOutcome } from '@/lib/captures/attempts'
 import { isPushConfigured, sendPushToUser } from '@/lib/push'
 
@@ -94,8 +95,16 @@ function applyInputFallback(body: Record<string, unknown>) {
     body.subtitle ??= firstKey(obj, ['subtitle', 'subtitulo'])
     body.body ??= firstKey(obj, ['body', 'corpo', 'text', 'texto', 'message', 'mensagem'])
   } else if (typeof input === 'string' && input.trim() && body.body == null) {
-    // Texto montado na automação ("Título\nCorpo"): o leitor junta tudo de qualquer forma
-    body.body = input.trim().slice(0, 1000)
+    // Texto montado na automação: "App: …", "Título: …", "Subtítulo: …", "Corpo: …"
+    const labeled = parseLabeledText(input)
+    if (labeled.body) {
+      body.app ??= labeled.app
+      body.title ??= labeled.title
+      body.subtitle ??= labeled.subtitle
+      body.body = labeled.body.slice(0, 1000)
+    } else {
+      body.body = input.trim().slice(0, 1000)
+    }
   }
   // Sem o app ainda dá para ler a compra; só o filtro de apps de mensagem fica de fora
   if (body.app == null && body.body != null) body.app = 'Notificação'

@@ -41,3 +41,19 @@ test('notifiedAt', () => {
   assert.equal(parseNotifiedAt('15/12/2026 17:00'), null)
   assert.equal(parseNotifiedAt('ontem'), null)
 })
+
+import { parseLabeledText } from '../lib/captures/labeled.ts'
+
+test('texto rotulado da automação', () => {
+  assert.deepEqual(
+    parseLabeledText('App: XP Investimentos\nTítulo: Cartão XP\nCorpo: Compra de R$ 23,00 APROVADA em RESPIRO CAFE via cartão digital.'),
+    { app: 'XP Investimentos', title: 'Cartão XP', body: 'Compra de R$ 23,00 APROVADA em RESPIRO CAFE via cartão digital.' },
+  )
+  // Subtítulo vazio some; corpo com quebra de linha continua
+  assert.deepEqual(
+    parseLabeledText('Titulo: Compra no crédito\nSubtítulo: \nCorpo: Olá.\nVocê comprou R$ 10,00 em LOJA.'),
+    { title: 'Compra no crédito', body: 'Olá.\nVocê comprou R$ 10,00 em LOJA.' },
+  )
+  // Sem rótulo: nada (o servidor usa o texto inteiro como corpo)
+  assert.deepEqual(parseLabeledText('Compra de R$ 5,00 em PADARIA'), {})
+})
