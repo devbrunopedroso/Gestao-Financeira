@@ -102,9 +102,10 @@ function applyInputFallback(body: Record<string, unknown>) {
       body.title ??= labeled.title
       body.subtitle ??= labeled.subtitle
       body.body = labeled.body.slice(0, 1000)
-    } else {
+    } else if (!/^\s*(app|aplicativo|t[ií]tulo|title|subt[ií]tulo|subtitle|corpo|body)\s*:/im.test(input)) {
       body.body = input.trim().slice(0, 1000)
     }
+    // Só rótulos sem valor ("App: \nCorpo:"): as variáveis da automação vieram vazias → body ausente
   }
   // Sem o app ainda dá para ler a compra; só o filtro de apps de mensagem fica de fora
   if (body.app == null && body.body != null) body.app = 'Notificação'
@@ -212,7 +213,7 @@ export async function POST(request: NextRequest) {
 
   if (!text) {
     return reply('rejected', 400, { message: 'body inválido', received: describeFields(body) }, {
-      reason: `Campo "body" vazio: confira "Mostrar Pré-visualizações: Sempre" e a propriedade Corpo (recebido: ${describeFields(body)})`,
+      reason: `Texto da notificação vazio: confira "Mostrar Pré-visualizações: Sempre" e a propriedade Corpo (recebido: ${describeFields(body)})`,
       preview,
     })
   }
