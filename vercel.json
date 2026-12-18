@@ -3,6 +3,7 @@
   "buildCommand": "prisma generate && next build --webpack",
   "installCommand": "npm install",
   "crons": [
-    { "path": "/api/cron/alerts", "schedule": "0 11 * * *" }
+    { "path": "/api/cron/alerts", "schedule": "0 11 * * *" },
+    { "path": "/api/cron/boletos", "schedule": "0 11 * * *" }
   ]
 }

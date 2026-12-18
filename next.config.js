@@ -11,6 +11,7 @@ const nextConfig = {
   serverExternalPackages: ['pdf-parse', 'pdfjs-dist'],
   outputFileTracingIncludes: {
     '/api/invoices/parse': ['./node_modules/pdfjs-dist/**/*'],
+    '/api/boletos/parse': ['./node_modules/pdfjs-dist/**/*'],
   },
 }
 
