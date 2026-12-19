@@ -105,6 +105,8 @@ model FinancialAccount {
   financialGoals   FinancialGoal[]
   deviceKeys       DeviceKey[]
   purchaseCaptures PurchaseCapture[]
+  boletos          Boleto[]
+  boletoSettings   BoletoSettings?
 
   @@map("financial_accounts")
 }
@@ -579,4 +581,65 @@ model PurchaseCapture {
   @@index([accountId, status, notifiedAt])
   @@index([deviceKeyId, createdAt])
   @@map("purchase_captures")
+}
+
+// ===== Boletos com aviso de vencimento por e-mail =====
+
+model Boleto {
+  id          String    @id @default(cuid())
+  description String
+  beneficiary String?
+  amount      Decimal?  @db.Decimal(12, 2) // null = boleto sem valor definido
+  dueDate     String // YYYY-MM-DD (dia de calendário, sem fuso)
+  // Linha digitável só com dígitos: 47 (banco) ou 48 (concessionária/tributo)
+  code        String?   @db.VarChar(48)
+  // Destinatários deste boleto; vazio = usa os e-mails padrão da conta
+  emails      String[]  @default([])
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  accountId String
+  account   FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  file      BoletoFile?
+  reminders BoletoReminder[]
+
+  @@unique([accountId, code])
+  @@index([paidAt, dueDate])
+  @@map("boletos")
+}
+
+// PDF do boleto (só a página dele), separado para a listagem não carregar bytes
+model BoletoFile {
+  boletoId String @id
+  boleto   Boleto @relation(fields: [boletoId], references: [id], onDelete: Cascade)
+  data     Bytes
+
+  @@map("boleto_files")
+}
+
+// E-mails enviados. stage = 10, 5 ou 2 (aviso automático); null = envio manual
+model BoletoReminder {
+  id         String   @id @default(cuid())
+  stage      Int?
+  recipients String[]
+  sentAt     DateTime @default(now())
+
+  boletoId String
+  boleto   Boleto @relation(fields: [boletoId], references: [id], onDelete: Cascade)
+
+  @@unique([boletoId, stage])
+  @@map("boleto_reminders")
+}
+
+// E-mails padrão da conta para os avisos de boleto
+model BoletoSettings {
+  accountId String   @id
+  emails    String[] @default([])
+  updatedAt DateTime @updatedAt
+
+  account FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@map("boleto_settings")
 }

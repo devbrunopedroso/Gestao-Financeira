@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
   LayoutDashboard, Wallet, TrendingUp, Receipt, Tag,
-  PiggyBank, Building2, BarChart3, Menu, X, LogOut, Target, Calculator, Moon, Sun, Download, Share,
+  PiggyBank, Building2, BarChart3, Menu, X, LogOut, Target, Calculator, Moon, Sun, Download, Share, Barcode,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTheme } from 'next-themes'
@@ -25,6 +25,7 @@ const navLinks = [
   { href: '/accounts', label: 'Contas', icon: Wallet },
   { href: '/incomes', label: 'Rendas', icon: TrendingUp },
   { href: '/expenses', label: 'Despesas', icon: Receipt },
+  { href: '/boletos', label: 'Boletos', icon: Barcode },
   { href: '/categories', label: 'Categorias', icon: Tag },
   { href: '/piggy-banks', label: 'Caixinhas', icon: PiggyBank },
   { href: '/patrimonios', label: 'Patrimonios', icon: Building2 },

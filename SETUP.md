@@ -31,7 +31,17 @@ NEXTAUTH_SECRET=seu-secret-aqui
 # Google OAuth
 GOOGLE_CLIENT_ID=seu-google-client-id
 GOOGLE_CLIENT_SECRET=seu-google-client-secret
+
+# E-mail dos avisos de boleto (Gmail: use uma "senha de app", não a senha normal)
+SMTP_USER=seu-email@gmail.com
+SMTP_PASS=senha-de-app-de-16-letras
+# Opcionais: SMTP_HOST (smtp.gmail.com), SMTP_PORT (465), MAIL_FROM
+
+# Protege os crons diários (/api/cron/alerts e /api/cron/boletos)
+CRON_SECRET=um-segredo-qualquer
 ```
+
+**Gerar a senha de app do Gmail:** ative a verificação em duas etapas e crie a senha em https://myaccount.google.com/apppasswords
 
 **Gerar NEXTAUTH_SECRET:**
 ```bash

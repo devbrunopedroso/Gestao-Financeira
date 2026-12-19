@@ -49,3 +49,6 @@ public/worker-*.js.map
 
 # Snyk Security Extension - AI Rules (auto-generated)
 .cursor/rules/snyk_rules.mdc
+
+# Boletos reais (dados pessoais)
+/_boletos/
